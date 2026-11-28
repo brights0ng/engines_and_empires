@@ -18,6 +18,7 @@ import dev.brights0ng.empire.data.EmpireSavedData;
 import dev.brights0ng.empire.data.RegionRecord;
 import dev.brights0ng.empire.ledger.LedgerSelection;
 import dev.brights0ng.empire.region.FarmRegionScanner;
+import dev.brights0ng.empire.region.FisheryRegionScanner;
 import dev.brights0ng.empire.region.HomeRegionScanner;
 import dev.brights0ng.empire.region.RegionManager;
 import dev.brights0ng.empire.region.RegionNetwork;
@@ -66,7 +67,13 @@ public final class RegionDebugCommands {
                                 .then(Commands.literal("auto")
                                         .executes(ctx -> scanFarm(ctx.getSource(), RegionOrigin.AUTO)))
                                 .then(Commands.literal("manual")
-                                        .executes(ctx -> scanFarm(ctx.getSource(), RegionOrigin.MANUAL)))))
+                                        .executes(ctx -> scanFarm(ctx.getSource(), RegionOrigin.MANUAL))))
+                        .then(Commands.literal("fishery")
+                                .executes(ctx -> scanFishery(ctx.getSource(), RegionOrigin.AUTO))
+                                .then(Commands.literal("auto")
+                                        .executes(ctx -> scanFishery(ctx.getSource(), RegionOrigin.AUTO)))
+                                .then(Commands.literal("manual")
+                                        .executes(ctx -> scanFishery(ctx.getSource(), RegionOrigin.MANUAL)))))
                 .then(Commands.literal("validate")
                         .executes(ctx -> validate(ctx.getSource())))
                 .then(Commands.literal("remove")
@@ -163,6 +170,9 @@ public final class RegionDebugCommands {
         int outdoorCount = 0;
         int shedCount = 0;
         int fieldCount = 0;
+        int dockCount = 0;
+        int validDockCount = 0;
+        int watersCount = 0;
         for (RegionRecord.RoomRecord room : rooms) {
             if (room.isOutdoor()) {
                 outdoorCount++;
@@ -175,6 +185,15 @@ public final class RegionDebugCommands {
             if (room.isField()) {
                 fieldCount++;
             }
+            if (room.isDock()) {
+                dockCount++;
+                if (room.isValid()) {
+                    validDockCount++;
+                }
+            }
+            if (room.isWaters()) {
+                watersCount++;
+            }
         }
         String here;
         if (region.isSeparator(pos)) {
@@ -184,16 +203,22 @@ public final class RegionDebugCommands {
             here = standingRoom != null
                     ? "room #" + standingRoom.index() + " " + formatLabels(standingRoom) + " (" + standingRoom.blockCount() + " blocks"
                             + (standingRoom.storageCount() > 0 ? ", " + standingRoom.storageCount() + " storage" : "")
-                            + (standingRoom.preferredCropId() != null ? ", crop=" + standingRoom.preferredCropId() : "") + ")"
+                            + (standingRoom.preferredCropId() != null ? ", crop=" + standingRoom.preferredCropId() : "")
+                            + (!standingRoom.isValid() ? ", INVALID" : "") + ")"
                     : "unassigned";
         }
         int inRooms = indoorCount;
         int outRooms = outdoorCount;
         int sheds = shedCount;
         int fields = fieldCount;
-        String breakdown = region.type() == RegionType.FARM
-                ? sheds + " shed, " + fields + " field, storage=" + region.storageBlocks().size()
-                : inRooms + " indoor, " + outRooms + " outdoor";
+        int docks = dockCount;
+        int validDocks = validDockCount;
+        int waters = watersCount;
+        String breakdown = switch (region.type()) {
+            case FARM -> sheds + " shed, " + fields + " field, storage=" + region.storageBlocks().size();
+            case FISHERY -> sheds + " shed, " + validDocks + "/" + docks + " dock, " + waters + " waters, storage=" + region.storageBlocks().size();
+            case HOME -> inRooms + " indoor, " + outRooms + " outdoor";
+        };
         source.sendSuccess(() -> Component.literal("Rooms: " + rooms.size()
                 + " (" + breakdown + ") — here: " + here), false);
         if (!rooms.isEmpty()) {
@@ -275,6 +300,33 @@ public final class RegionDebugCommands {
         data.addRegion(created);
         RegionNetwork.pushToEmpire(overworld, empire.id());
         source.sendSuccess(() -> Component.literal("Created " + origin.id() + " FARM [" + shortId(created.id())
+                + "]: " + created.blockCount() + " blocks, "
+                + created.roomCountWithLabel(RoomLabel.SHED) + " shed(s), "
+                + created.storageBlocks().size() + " storage"), true);
+        return 1;
+    }
+
+    private static int scanFishery(CommandSourceStack source, RegionOrigin origin) {
+        ServerLevel overworld = source.getServer().overworld();
+        if (source.getLevel() != overworld) {
+            source.sendFailure(Component.literal("Regions only exist in the Overworld"));
+            return 0;
+        }
+        EmpireRecord empire = empireOf(source, null);
+        if (empire == null) {
+            return 0;
+        }
+        BlockPos pos = BlockPos.containing(source.getPosition());
+        EmpireSavedData data = EmpireSavedData.of(overworld);
+        FisheryRegionScanner.ScanResult scan = FisheryRegionScanner.scanNewFishery(overworld, data, empire, pos, origin);
+        if (!scan.succeeded()) {
+            source.sendFailure(Component.literal("FISHERY scan failed at " + pos.toShortString() + ": " + scan.failure().id()));
+            return 0;
+        }
+        RegionRecord created = scan.region();
+        data.addRegion(created);
+        RegionNetwork.pushToEmpire(overworld, empire.id());
+        source.sendSuccess(() -> Component.literal("Created " + origin.id() + " FISHERY [" + shortId(created.id())
                 + "]: " + created.blockCount() + " blocks, "
                 + created.roomCountWithLabel(RoomLabel.SHED) + " shed(s), "
                 + created.storageBlocks().size() + " storage"), true);

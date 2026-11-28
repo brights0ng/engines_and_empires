@@ -35,7 +35,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = Empire.MODID)
 public final class RegionNetwork {
 
-    private static final String VERSION = "3";
+    private static final String VERSION = "4";
     /** Minimum ticks between answering explicit client requests from the same player. */
     private static final int ANSWER_GAP = 5;
     /** Default chunk radius used when pushing region updates to online empire members. */
@@ -147,9 +147,16 @@ public final class RegionNetwork {
             }
             long[] primary;
             long[] secondary;
+            long[] tertiary = EMPTY_LONGS;
+            long[] invalidRooms = EMPTY_LONGS;
             if (region.type() == RegionType.FARM && region.valid()) {
                 primary = region.renderBlocksForLabel(RoomLabel.SHED);
                 secondary = region.renderBlocksForLabel(RoomLabel.FIELD);
+            } else if (region.type() == RegionType.FISHERY && region.valid()) {
+                primary = region.renderBlocksForLabel(RoomLabel.SHED, true);
+                secondary = region.renderBlocksForLabel(RoomLabel.DOCK, true);
+                tertiary = region.renderBlocksForLabel(RoomLabel.WATERS, true);
+                invalidRooms = region.renderInvalidRoomBlocks();
             } else {
                 primary = region.renderBlocks();
                 secondary = EMPTY_LONGS;
@@ -162,6 +169,8 @@ public final class RegionNetwork {
                     region.minZ(),
                     primary,
                     secondary,
+                    tertiary,
+                    invalidRooms,
                     region.renderSeparators()));
         }
 

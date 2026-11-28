@@ -37,6 +37,18 @@ public final class RegionGeometry {
     public static final int STYLE_FARM_FIELD = -6;
     /** Style id used for a currently selected {@link RegionType#FARM} {@link RoomLabel#FIELD} room. */
     public static final int STYLE_FARM_FIELD_SELECTED = -7;
+    /** Style id used for an unselected {@link RegionType#FISHERY} {@link RoomLabel#SHED} room. */
+    public static final int STYLE_FISHERY_SHED = -8;
+    /** Style id used for a currently selected {@link RegionType#FISHERY} {@link RoomLabel#SHED} room. */
+    public static final int STYLE_FISHERY_SHED_SELECTED = -9;
+    /** Style id used for an unselected {@link RegionType#FISHERY} {@link RoomLabel#DOCK} room. */
+    public static final int STYLE_FISHERY_DOCK = -10;
+    /** Style id used for a currently selected {@link RegionType#FISHERY} {@link RoomLabel#DOCK} room. */
+    public static final int STYLE_FISHERY_DOCK_SELECTED = -11;
+    /** Style id used for an unselected {@link RegionType#FISHERY} {@link RoomLabel#WATERS} room. */
+    public static final int STYLE_FISHERY_WATERS = -12;
+    /** Style id used for a currently selected {@link RegionType#FISHERY} {@link RoomLabel#WATERS} room. */
+    public static final int STYLE_FISHERY_WATERS_SELECTED = -13;
 
     private static final double[] CUTS = {0.0, VeilMesh.HALF_W, 1.0 - VeilMesh.HALF_W, 1.0};
 
@@ -63,6 +75,18 @@ public final class RegionGeometry {
                     yield selected ? STYLE_FARM_FIELD_SELECTED : STYLE_FARM_FIELD;
                 }
                 yield selected ? STYLE_FARM_FIELD_SELECTED : styleFor(RegionType.FARM, true);
+            }
+            case FISHERY -> {
+                if (label == RoomLabel.SHED) {
+                    yield selected ? STYLE_FISHERY_SHED_SELECTED : STYLE_FISHERY_SHED;
+                }
+                if (label == RoomLabel.DOCK) {
+                    yield selected ? STYLE_FISHERY_DOCK_SELECTED : STYLE_FISHERY_DOCK;
+                }
+                if (label == RoomLabel.WATERS) {
+                    yield selected ? STYLE_FISHERY_WATERS_SELECTED : STYLE_FISHERY_WATERS;
+                }
+                yield selected ? STYLE_FISHERY_WATERS_SELECTED : styleFor(RegionType.FISHERY, true);
             }
         };
     }

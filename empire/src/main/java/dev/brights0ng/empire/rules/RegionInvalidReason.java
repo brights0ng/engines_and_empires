@@ -11,6 +11,8 @@ public enum RegionInvalidReason {
     TOO_SHORT,
     NO_BED,
     NO_SHED,
+    NO_WATERS,
+    WATERS_COVERED,
     EXPOSED_TO_SKY,
     TOO_DARK,
     HAZARD,

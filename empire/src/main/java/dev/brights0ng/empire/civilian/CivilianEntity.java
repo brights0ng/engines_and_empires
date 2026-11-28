@@ -19,6 +19,7 @@ import dev.brights0ng.empire.civilian.ai.CivilianAiController;
 import dev.brights0ng.empire.civilian.ai.CivilianAiGoal;
 import dev.brights0ng.empire.civilian.ai.EquipAction;
 import dev.brights0ng.empire.civilian.ai.FarmCrops;
+import dev.brights0ng.empire.civilian.ai.FishingItems;
 import dev.brights0ng.empire.data.CivilianFulfilmentNbt;
 import dev.brights0ng.empire.data.CivilianRecord;
 import dev.brights0ng.empire.data.CivilianFoodNbt;
@@ -181,6 +182,8 @@ public class CivilianEntity extends PathfinderMob {
             SynchedEntityData.defineId(CivilianEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Boolean> ROUGH_SLEEPING =
             SynchedEntityData.defineId(CivilianEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> FISHING_CAST =
+            SynchedEntityData.defineId(CivilianEntity.class, EntityDataSerializers.BOOLEAN);
 
     private static final ResourceLocation HUNGER_WEAKNESS_MODIFIER_ID = Empire.id("hunger_weakness");
 
@@ -275,6 +278,8 @@ public class CivilianEntity extends PathfinderMob {
     private long unreachableRegionRevision;
     @Nullable
     private CivilianAiController aiController;
+    @Nullable
+    private CivilianFishingHook activeFishingHook;
 
     private static final class Conversation {
         final CivilianEntity partner;
@@ -340,6 +345,35 @@ public class CivilianEntity extends PathfinderMob {
         super.defineSynchedData(builder);
         builder.define(APPEARANCE, 0);
         builder.define(ROUGH_SLEEPING, false);
+        builder.define(FISHING_CAST, false);
+    }
+
+    /** True while this civilian has a fishing line cast out (synced to clients for the cast fishing rod model). */
+    public boolean isFishingCast() {
+        return entityData.get(FISHING_CAST);
+    }
+
+    @Nullable
+    public CivilianFishingHook activeFishingHook() {
+        return activeFishingHook != null && activeFishingHook.isAlive() ? activeFishingHook : null;
+    }
+
+    public void setActiveFishingHook(@Nullable CivilianFishingHook hook) {
+        this.activeFishingHook = hook;
+        if (!level().isClientSide) {
+            entityData.set(FISHING_CAST, hook != null && hook.isAlive());
+        }
+    }
+
+    public void clearFishingHook() {
+        CivilianFishingHook hook = this.activeFishingHook;
+        this.activeFishingHook = null;
+        if (!level().isClientSide) {
+            entityData.set(FISHING_CAST, false);
+        }
+        if (hook != null && !hook.isRemoved()) {
+            hook.discard();
+        }
     }
 
     public CivilianAppearance appearance() {
@@ -1527,7 +1561,10 @@ public class CivilianEntity extends PathfinderMob {
             if (stack.isEmpty() || properties == null || properties.nutrition() > missing) {
                 continue;
             }
-            boolean rawProduce = FarmCrops.isRawFarmProduceFood(stack);
+            if (FishingItems.isUnsafeFishFood(stack)) {
+                continue;
+            }
+            boolean rawProduce = FarmCrops.isRawFarmProduceFood(stack) || FishingItems.isRawFishFood(stack);
             if (!rawProduce) {
                 if (firstProper < 0) {
                     firstProper = slot;
@@ -1700,11 +1737,18 @@ public class CivilianEntity extends PathfinderMob {
 
     @Override
     public void die(DamageSource damageSource) {
+        clearFishingHook();
         boolean wasDead = dead;
         super.die(damageSource);
         if (!wasDead && dead && level() instanceof ServerLevel serverLevel) {
             CivilianRoster.onDeath(this, serverLevel);
         }
+    }
+
+    @Override
+    public void remove(Entity.RemovalReason reason) {
+        clearFishingHook();
+        super.remove(reason);
     }
 
     @Override

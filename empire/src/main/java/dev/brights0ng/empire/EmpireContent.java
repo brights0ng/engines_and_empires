@@ -6,6 +6,7 @@ import dev.brights0ng.empire.bonfire.BonfireBlockEntity;
 import dev.brights0ng.empire.bonfire.BonfireItem;
 import dev.brights0ng.empire.bonfire.BonfirePartBlock;
 import dev.brights0ng.empire.civilian.CivilianEntity;
+import dev.brights0ng.empire.civilian.CivilianFishingHook;
 import dev.brights0ng.empire.civilian.CivilianInventoryMenu;
 import dev.brights0ng.empire.ledger.AdministrativeLedgerItem;
 import dev.brights0ng.empire.loot.CorrectToolForDrops;
@@ -131,6 +132,17 @@ public final class EmpireContent {
                     .eyeHeight(1.62F)
                     .clientTrackingRange(10)
                     .build("civilian"));
+
+    /** {@code empire:civilian_fishing_bobber}. Mirrors vanilla {@code EntityType.FISHING_BOBBER} for civilians. */
+    public static final DeferredHolder<EntityType<?>, EntityType<CivilianFishingHook>> CIVILIAN_FISHING_BOBBER =
+            ENTITY_TYPES.register("civilian_fishing_bobber", () -> EntityType.Builder.<CivilianFishingHook>of(
+                            CivilianFishingHook::new, MobCategory.MISC)
+                    .noSave()
+                    .noSummon()
+                    .sized(0.25F, 0.25F)
+                    .clientTrackingRange(4)
+                    .updateInterval(5)
+                    .build("civilian_fishing_bobber"));
 
     /** Debug chest-style menu for viewing and editing a civilian's hands and 9 pocket slots. */
     public static final DeferredHolder<MenuType<?>, MenuType<CivilianInventoryMenu>> CIVILIAN_INVENTORY_MENU =

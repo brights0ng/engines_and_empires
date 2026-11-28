@@ -20,7 +20,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.FishingRodItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.neoforge.common.ItemAbilities;
 
 import java.util.UUID;
 
@@ -71,31 +75,42 @@ public final class LocationResolver {
             return null;
         }
         if (work.isOccupation()) {
-            if (work.occupation() == Occupation.FARMER) {
-                RegionRecord farm = resolveValidFarm(ctx, work);
-                return farm != null ? resolveFarmSeedShedStandSpot(ctx, farm) : null;
+            RegionType expected = work.occupation().workplaceType();
+            if (expected == RegionType.FARM || expected == RegionType.FISHERY) {
+                RegionRecord workplace = resolveValidWorkplace(ctx, work, expected);
+                return workplace != null ? resolveFarmSeedShedStandSpot(ctx, workplace) : null;
             }
             return null;
         }
         return work.anchor();
     }
 
-    /** Returns the seed block of the farmer's assigned farm's seed shed (look target), or {@code null} if invalid. */
+    /** Returns the seed block of the worker's assigned workplace seed shed (look target), or {@code null} if invalid. */
     @Nullable
-    public BlockPos resolveFarmShedFocus(AiContext ctx) {
+    public BlockPos resolveWorkShedFocus(AiContext ctx) {
         WorkAssignment work = ctx.civilian().workAssignment();
-        if (work == null || !work.isOccupation() || work.occupation() != Occupation.FARMER) {
+        if (work == null || !work.isOccupation()) {
             return null;
         }
-        RegionRecord farm = resolveValidFarm(ctx, work);
-        if (farm == null) {
+        RegionType expected = work.occupation().workplaceType();
+        if (expected != RegionType.FARM && expected != RegionType.FISHERY) {
             return null;
         }
-        RegionRecord.RoomRecord shed = resolveSeedShedRoom(farm);
+        RegionRecord workplace = resolveValidWorkplace(ctx, work, expected);
+        if (workplace == null) {
+            return null;
+        }
+        RegionRecord.RoomRecord shed = resolveSeedShedRoom(workplace);
         return shed != null ? BlockPos.of(shed.seed()) : null;
     }
 
-    /** Returns the seed shed room of {@code farm} (the room containing {@code farm.seed()}, or first {@code SHED}). */
+    /** Returns the seed block of the farmer's assigned farm's seed shed (look target), or {@code null} if invalid. */
+    @Nullable
+    public BlockPos resolveFarmShedFocus(AiContext ctx) {
+        return resolveWorkShedFocus(ctx);
+    }
+
+    /** Returns the seed shed room of {@code workplace} (the room containing {@code workplace.seed()}, or first {@code SHED}). */
     @Nullable
     public static RegionRecord.RoomRecord resolveSeedShedRoom(RegionRecord farm) {
         RegionRecord.RoomRecord seedRoom = farm.roomAt(farm.seed());
@@ -111,13 +126,13 @@ public final class LocationResolver {
     }
 
     @Nullable
-    private static RegionRecord resolveValidFarm(AiContext ctx, WorkAssignment work) {
+    private static RegionRecord resolveValidWorkplace(AiContext ctx, WorkAssignment work, RegionType expectedType) {
         EmpireRecord empire = ctx.empire();
         if (empire == null || work.workplaceRegionId() == null) {
             return null;
         }
         RegionRecord region = ctx.data().region(work.workplaceRegionId());
-        if (region == null || !region.valid() || region.type() != RegionType.FARM
+        if (region == null || !region.valid() || region.type() != expectedType
                 || !region.empireId().equals(empire.id())) {
             return null;
         }
@@ -316,9 +331,15 @@ public final class LocationResolver {
         return resolveGatheringSpot(level, empire, ctx.civilian().identityUuid(), ctx.civilian().blockPosition());
     }
 
-    /** Finds a nearby water block adjacent to a standable shoreline block on staked empire land (cached per day). */
+    /**
+     * Finds a nearby water block adjacent to a standable shoreline block on staked empire land (cached per day).
+     * Hobby fishing requires carrying a fishing rod (Bright, 2026-11-27); returns {@code null} when the citizen has none.
+     */
     @Nullable
     public BlockPos resolveFishingSpot(AiContext ctx) {
+        if (!carriesFishingRod(ctx.civilian())) {
+            return null;
+        }
         if (cachedFishingDay == ctx.scheduleDay()) {
             if (cachedFishingSpot != null && isValidFishingShore(ctx.level(), ctx.empire(), cachedFishingSpot)) {
                 return cachedFishingSpot;
@@ -327,6 +348,25 @@ public final class LocationResolver {
         cachedFishingDay = ctx.scheduleDay();
         cachedFishingSpot = scanFishingSpot(ctx);
         return cachedFishingSpot;
+    }
+
+    /** True if {@code civ} carries a fishing rod in hands or pockets. */
+    public static boolean carriesFishingRod(CivilianEntity civ) {
+        if (isFishingRod(civ.getMainHandItem()) || isFishingRod(civ.getOffhandItem())) {
+            return true;
+        }
+        SimpleContainer inv = civ.inventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            if (isFishingRod(inv.getItem(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isFishingRod(ItemStack stack) {
+        return !stack.isEmpty()
+                && (stack.getItem() instanceof FishingRodItem || stack.canPerformAction(ItemAbilities.FISHING_ROD_CAST));
     }
 
     /** Returns an adjacent water block next to {@code shorePos} so a fishing citizen can face the water. */

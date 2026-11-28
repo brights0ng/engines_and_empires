@@ -141,6 +141,38 @@ public final class RegionRenderer {
                         built.add(fieldMesh);
                     }
                 }
+            } else if (snap.type() == RegionType.FISHERY && snap.valid()) {
+                if (snap.blocks().length > 0) {
+                    int shedStyle = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.SHED, true, selected);
+                    VeilMesh shedMesh = RegionGeometry.build(snap.blocks(), shedStyle, snap.originX(), snap.originZ());
+                    if (shedMesh.quadCount() > 0) {
+                        built.add(shedMesh);
+                    }
+                }
+                if (snap.secondaryBlocks().length > 0) {
+                    int dockStyle = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.DOCK, true, selected);
+                    VeilMesh dockMesh = RegionGeometry.build(
+                            snap.secondaryBlocks(), dockStyle, snap.originX(), snap.originZ());
+                    if (dockMesh.quadCount() > 0) {
+                        built.add(dockMesh);
+                    }
+                }
+                if (snap.tertiaryBlocks().length > 0) {
+                    int watersStyle = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.WATERS, true, selected);
+                    VeilMesh watersMesh = RegionGeometry.build(
+                            snap.tertiaryBlocks(), watersStyle, snap.originX(), snap.originZ());
+                    if (watersMesh.quadCount() > 0) {
+                        built.add(watersMesh);
+                    }
+                }
+                if (snap.invalidRoomBlocks().length > 0) {
+                    int invalidStyle = selected ? RegionGeometry.STYLE_INVALID_SELECTED : RegionGeometry.STYLE_INVALID;
+                    VeilMesh invMesh = RegionGeometry.build(
+                            snap.invalidRoomBlocks(), invalidStyle, snap.originX(), snap.originZ());
+                    if (invMesh.quadCount() > 0) {
+                        built.add(invMesh);
+                    }
+                }
             } else if (snap.blocks().length > 0) {
                 int style = RegionGeometry.styleFor(snap.type(), null, snap.valid(), selected);
                 VeilMesh mesh = RegionGeometry.build(snap.blocks(), style, snap.originX(), snap.originZ());
@@ -208,6 +240,36 @@ public final class RegionRenderer {
                 set(out, 175, 255, 175, 140, 245, 140);
                 return;
             }
+            case RegionGeometry.STYLE_FISHERY_SHED -> {
+                // Fishery SHED: warm driftwood amber
+                set(out, 215, 155, 75, 205, 145, 70);
+                return;
+            }
+            case RegionGeometry.STYLE_FISHERY_SHED_SELECTED -> {
+                // Selected Fishery SHED: bright golden driftwood
+                set(out, 255, 215, 135, 245, 195, 100);
+                return;
+            }
+            case RegionGeometry.STYLE_FISHERY_DOCK -> {
+                // Fishery DOCK: weathered pier teal-slate
+                set(out, 125, 195, 195, 110, 180, 185);
+                return;
+            }
+            case RegionGeometry.STYLE_FISHERY_DOCK_SELECTED -> {
+                // Selected Fishery DOCK: bright seafoam pier
+                set(out, 185, 245, 240, 155, 235, 230);
+                return;
+            }
+            case RegionGeometry.STYLE_FISHERY_WATERS -> {
+                // Fishery WATERS: clear coastal aqua
+                set(out, 55, 185, 235, 65, 195, 245);
+                return;
+            }
+            case RegionGeometry.STYLE_FISHERY_WATERS_SELECTED -> {
+                // Selected Fishery WATERS: luminous turquoise
+                set(out, 130, 235, 255, 110, 225, 255);
+                return;
+            }
             default -> {
             }
         }
@@ -219,6 +281,7 @@ public final class RegionRenderer {
         switch (type) {
             case HOME -> set(out, 90, 175, 255, 110, 190, 255);
             case FARM -> set(out, 85, 200, 95, 95, 210, 105);
+            case FISHERY -> set(out, 55, 185, 235, 65, 195, 245);
         }
     }
 

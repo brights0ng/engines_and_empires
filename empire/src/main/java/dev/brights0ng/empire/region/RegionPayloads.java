@@ -85,11 +85,13 @@ public final class RegionPayloads {
 
     /**
      * Compact client-side view of one region: id, type, validity, mesh origin, primary blocks ({@code HOME} indoor
-     * rooms, {@code FARM} shed rooms when valid, or all non-separator blocks when invalid), secondary blocks
-     * ({@code FARM} field rooms when valid), and room separator blocks.
+     * rooms, {@code FARM}/{@code FISHERY} shed rooms when valid, or all non-separator blocks when invalid), secondary
+     * blocks ({@code FARM} field rooms or {@code FISHERY} valid dock rooms), tertiary blocks ({@code FISHERY} waters
+     * rooms), invalid room blocks (room-level invalid docks), and room separator blocks.
      */
     public record RegionSnapshot(UUID id, RegionType type, boolean valid, int originX, int originZ,
-                                 long[] blocks, long[] secondaryBlocks, long[] separators) {
+                                 long[] blocks, long[] secondaryBlocks, long[] tertiaryBlocks,
+                                 long[] invalidRoomBlocks, long[] separators) {
 
         public static final StreamCodec<ByteBuf, RegionSnapshot> STREAM_CODEC = new StreamCodec<>() {
             @Override
@@ -101,8 +103,11 @@ public final class RegionPayloads {
                 int originZ = VarInt.read(buf);
                 long[] blocks = LONG_ARRAY_CODEC.decode(buf);
                 long[] secondaryBlocks = LONG_ARRAY_CODEC.decode(buf);
+                long[] tertiaryBlocks = LONG_ARRAY_CODEC.decode(buf);
+                long[] invalidRoomBlocks = LONG_ARRAY_CODEC.decode(buf);
                 long[] separators = LONG_ARRAY_CODEC.decode(buf);
-                return new RegionSnapshot(id, type, valid, originX, originZ, blocks, secondaryBlocks, separators);
+                return new RegionSnapshot(id, type, valid, originX, originZ,
+                        blocks, secondaryBlocks, tertiaryBlocks, invalidRoomBlocks, separators);
             }
 
             @Override
@@ -114,6 +119,8 @@ public final class RegionPayloads {
                 VarInt.write(buf, value.originZ());
                 LONG_ARRAY_CODEC.encode(buf, value.blocks());
                 LONG_ARRAY_CODEC.encode(buf, value.secondaryBlocks());
+                LONG_ARRAY_CODEC.encode(buf, value.tertiaryBlocks());
+                LONG_ARRAY_CODEC.encode(buf, value.invalidRoomBlocks());
                 LONG_ARRAY_CODEC.encode(buf, value.separators());
             }
         };

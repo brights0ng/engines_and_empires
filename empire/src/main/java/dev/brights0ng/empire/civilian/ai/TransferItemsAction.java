@@ -144,8 +144,12 @@ public final class TransferItemsAction implements CivilianAction {
 
         boolean attemptFumble = skill != null && civ.getRandom().nextDouble() < civ.currentFumbleChance(skill);
         if (mode == Mode.DEPOSIT) {
-            // Stow main hand into pockets first so held tools/produce are deposited cleanly too.
-            EquipAction.stowMainHand(civ);
+            // Only stow main hand before deposit if pockets have room, so full pockets never drop a held tool on the floor
+            // (executeDeposit deposits eligible main-hand items directly when not stowed).
+            ItemStack heldMain = civ.getMainHandItem();
+            if (!heldMain.isEmpty() && availableSpaceFor(civ.inventory(), heldMain) >= heldMain.getCount()) {
+                EquipAction.stowMainHand(civ);
+            }
             movedItems = executeDeposit(level, civ, handler, attemptFumble);
         } else {
             movedItems = executeWithdraw(level, civ, handler, attemptFumble);

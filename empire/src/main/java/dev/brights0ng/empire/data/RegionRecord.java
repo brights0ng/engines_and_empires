@@ -50,22 +50,28 @@ public final class RegionRecord {
         private final LongOpenHashSet storageBlocks;
         @Nullable
         private final String preferredCropId;
+        private final boolean valid;
 
         public RoomRecord(int index, Collection<Long> blocks, Set<RoomLabel> labels) {
-            this(index, firstBlockOrZero(blocks), blocks, labels, Collections.emptyList(), null);
+            this(index, firstBlockOrZero(blocks), blocks, labels, Collections.emptyList(), null, true);
         }
 
         public RoomRecord(int index, long[] blocks, Set<RoomLabel> labels) {
-            this(index, blocks.length > 0 ? blocks[0] : 0L, blocks, labels, new long[0], null);
+            this(index, blocks.length > 0 ? blocks[0] : 0L, blocks, labels, new long[0], null, true);
         }
 
         public RoomRecord(int index, long seed, Collection<Long> blocks, Set<RoomLabel> labels,
                           Collection<Long> storageBlocks) {
-            this(index, seed, blocks, labels, storageBlocks, null);
+            this(index, seed, blocks, labels, storageBlocks, null, true);
         }
 
         public RoomRecord(int index, long seed, Collection<Long> blocks, Set<RoomLabel> labels,
                           Collection<Long> storageBlocks, @Nullable String preferredCropId) {
+            this(index, seed, blocks, labels, storageBlocks, preferredCropId, true);
+        }
+
+        public RoomRecord(int index, long seed, Collection<Long> blocks, Set<RoomLabel> labels,
+                          Collection<Long> storageBlocks, @Nullable String preferredCropId, boolean valid) {
             this.index = index;
             this.seed = seed;
             this.blocks = new LongOpenHashSet(blocks.size());
@@ -80,14 +86,20 @@ public final class RegionRecord {
                 this.storageBlocks.add(key);
             }
             this.preferredCropId = (preferredCropId == null || preferredCropId.isBlank()) ? null : preferredCropId.trim();
+            this.valid = valid;
         }
 
         public RoomRecord(int index, long seed, long[] blocks, Set<RoomLabel> labels, long[] storageBlocks) {
-            this(index, seed, blocks, labels, storageBlocks, null);
+            this(index, seed, blocks, labels, storageBlocks, null, true);
         }
 
         public RoomRecord(int index, long seed, long[] blocks, Set<RoomLabel> labels, long[] storageBlocks,
                           @Nullable String preferredCropId) {
+            this(index, seed, blocks, labels, storageBlocks, preferredCropId, true);
+        }
+
+        public RoomRecord(int index, long seed, long[] blocks, Set<RoomLabel> labels, long[] storageBlocks,
+                          @Nullable String preferredCropId, boolean valid) {
             this.index = index;
             this.seed = seed;
             this.blocks = new LongOpenHashSet(blocks);
@@ -96,6 +108,7 @@ public final class RegionRecord {
                     : Collections.unmodifiableSet(EnumSet.copyOf(labels));
             this.storageBlocks = new LongOpenHashSet(storageBlocks);
             this.preferredCropId = (preferredCropId == null || preferredCropId.isBlank()) ? null : preferredCropId.trim();
+            this.valid = valid;
         }
 
         public int index() {
@@ -138,6 +151,19 @@ public final class RegionRecord {
             return labels.contains(RoomLabel.FIELD);
         }
 
+        public boolean isDock() {
+            return labels.contains(RoomLabel.DOCK);
+        }
+
+        public boolean isWaters() {
+            return labels.contains(RoomLabel.WATERS);
+        }
+
+        /** Room-level validity (e.g. a {@code FISHERY} {@code DOCK} turns invalid if its {@code WATERS} fail). */
+        public boolean isValid() {
+            return valid;
+        }
+
         public LongSet storageBlocks() {
             return LongSets.unmodifiable(storageBlocks);
         }
@@ -161,7 +187,11 @@ public final class RegionRecord {
         }
 
         public RoomRecord withPreferredCropId(@Nullable String cropId) {
-            return new RoomRecord(index, seed, blocks, labels, storageBlocks, cropId);
+            return new RoomRecord(index, seed, blocks, labels, storageBlocks, cropId, valid);
+        }
+
+        public RoomRecord withValid(boolean valid) {
+            return new RoomRecord(index, seed, blocks, labels, storageBlocks, preferredCropId, valid);
         }
     }
 
@@ -359,7 +389,7 @@ public final class RegionRecord {
                 RoomRecord rec = incoming.index == idx
                         ? incoming
                         : new RoomRecord(idx, incoming.seed, incoming.blocks, incoming.labels,
-                                incoming.storageBlocks, incoming.preferredCropId);
+                                incoming.storageBlocks, incoming.preferredCropId, incoming.valid);
                 rooms.add(rec);
                 LongIterator it = rec.blocks.iterator();
                 while (it.hasNext()) {
@@ -400,6 +430,7 @@ public final class RegionRecord {
                 RoomRecord existing = rooms.get(existingIdx);
                 if (existing.blockCount() != incoming.blockCount()
                         || existing.seed != incoming.seed
+                        || existing.valid != incoming.valid
                         || !existing.labels.equals(incoming.labels)
                         || !existing.storageBlocks.equals(incoming.storageBlocks)
                         || !Objects.equals(existing.preferredCropId, incoming.preferredCropId)) {
@@ -510,11 +541,26 @@ public final class RegionRecord {
         return count;
     }
 
-    /** Blocks belonging to rooms tagged with {@code label} (used for per-label region rendering). */
-    public long[] renderBlocksForLabel(RoomLabel label) {
+    public int validRoomCountWithLabel(RoomLabel label) {
         int count = 0;
         for (RoomRecord room : rooms) {
-            if (room.hasLabel(label)) {
+            if (room.hasLabel(label) && room.isValid()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** Blocks belonging to rooms tagged with {@code label} (used for per-label region rendering). */
+    public long[] renderBlocksForLabel(RoomLabel label) {
+        return renderBlocksForLabel(label, false);
+    }
+
+    /** Blocks belonging to rooms tagged with {@code label}, optionally restricted to room-level valid rooms. */
+    public long[] renderBlocksForLabel(RoomLabel label, boolean onlyValid) {
+        int count = 0;
+        for (RoomRecord room : rooms) {
+            if (room.hasLabel(label) && (!onlyValid || room.isValid())) {
                 count += room.blockCount();
             }
         }
@@ -524,7 +570,31 @@ public final class RegionRecord {
         long[] out = new long[count];
         int pos = 0;
         for (RoomRecord room : rooms) {
-            if (room.hasLabel(label)) {
+            if (room.hasLabel(label) && (!onlyValid || room.isValid())) {
+                LongIterator it = room.blocks.iterator();
+                while (it.hasNext()) {
+                    out[pos++] = it.nextLong();
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Blocks belonging to rooms explicitly marked room-level invalid (e.g. a {@code FISHERY} {@code DOCK} with no valid {@code WATERS}). */
+    public long[] renderInvalidRoomBlocks() {
+        int count = 0;
+        for (RoomRecord room : rooms) {
+            if (!room.isValid()) {
+                count += room.blockCount();
+            }
+        }
+        if (count == 0) {
+            return new long[0];
+        }
+        long[] out = new long[count];
+        int pos = 0;
+        for (RoomRecord room : rooms) {
+            if (!room.isValid()) {
                 LongIterator it = room.blocks.iterator();
                 while (it.hasNext()) {
                     out[pos++] = it.nextLong();
@@ -842,6 +912,9 @@ public final class RegionRecord {
                 if (room.preferredCropId != null) {
                     rt.putString("crop", room.preferredCropId);
                 }
+                if (!room.valid) {
+                    rt.putBoolean("valid", false);
+                }
                 roomsTag.add(rt);
             }
             tag.put("rooms", roomsTag);
@@ -912,7 +985,9 @@ public final class RegionRecord {
                         ? rt.getLongArray("storage")
                         : new long[0];
                 String roomCrop = rt.contains("crop", Tag.TAG_STRING) ? rt.getString("crop") : null;
-                RoomRecord room = new RoomRecord(record.rooms.size(), roomSeed, roomBlocks, labels, roomStorage, roomCrop);
+                boolean roomValid = !rt.contains("valid") || rt.getBoolean("valid");
+                RoomRecord room = new RoomRecord(
+                        record.rooms.size(), roomSeed, roomBlocks, labels, roomStorage, roomCrop, roomValid);
                 int idx = room.index();
                 record.rooms.add(room);
                 LongIterator it = room.blocks.iterator();

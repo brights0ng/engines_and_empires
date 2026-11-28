@@ -164,7 +164,9 @@ public final class CivilianSkills {
     public static final double TRANSFER_MAX_XP = 20.0;
     public static final double EXCAVATE_BLOCK_BASE_XP = 1.0;
     public static final double CONSTRUCT_BLOCK_BASE_XP = 1.0;
-    /** Fraction of base action XP awarded when a rookie fumbles a non-completing action (e.g. failed seed/till). */
+    /** Calibrated base XP per caught fish/item (~16–18 catches per 7m shift -> ~100 XP/day at Simple 1.0x speed). */
+    public static final double FISH_CATCH_BASE_XP = 6.0;
+    /** Fraction of base action XP awarded when a rookie fumbles a non-completing action (e.g. failed seed/till/miss). */
     public static final double FUMBLE_ATTEMPT_XP_FACTOR = 0.5;
 
     private static final int SKILL_COUNT = CivilianSkill.values().length;

@@ -6,7 +6,8 @@ import javax.annotation.Nullable;
 /** Purpose of an empire region. */
 public enum RegionType {
     HOME("home"),
-    FARM("farm");
+    FARM("farm"),
+    FISHERY("fishery");
 
     private final String id;
 

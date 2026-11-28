@@ -65,13 +65,25 @@ class RegionRulesTest {
     }
 
     @Test
-    void farmCapsMatchSpec() {
+    void farmAndFisheryCapsMatchSpec() {
         assertEquals(500, RegionRules.FARM_SHED_MAX_BLOCKS);
         assertEquals(5000, RegionRules.FARM_FIELD_MAX_BLOCKS);
         assertEquals(RegionType.FARM, RegionType.byId("farm"));
         assertEquals(RoomLabel.SHED, RoomLabel.byId("shed"));
         assertEquals(RoomLabel.FIELD, RoomLabel.byId("field"));
         assertEquals(RegionInvalidReason.NO_SHED, RegionInvalidReason.byId("no_shed"));
+
+        assertEquals(500, RegionRules.FISHERY_SHED_MAX_BLOCKS);
+        assertEquals(500, RegionRules.FISHERY_DOCK_MAX_BLOCKS);
+        assertEquals(10, RegionRules.FISHERY_WATERS_MIN_BLOCKS);
+        assertEquals(5000, RegionRules.FISHERY_WATERS_MAX_BLOCKS);
+        assertEquals(10, RegionRules.FISHERY_WATERS_RADIUS);
+        assertEquals(100, RegionRules.FISHERY_WATERS_FULL_RATE_BLOCKS);
+        assertEquals(RegionType.FISHERY, RegionType.byId("fishery"));
+        assertEquals(RoomLabel.DOCK, RoomLabel.byId("dock"));
+        assertEquals(RoomLabel.WATERS, RoomLabel.byId("waters"));
+        assertEquals(RegionInvalidReason.NO_WATERS, RegionInvalidReason.byId("no_waters"));
+        assertEquals(RegionInvalidReason.WATERS_COVERED, RegionInvalidReason.byId("waters_covered"));
     }
 
     @Test

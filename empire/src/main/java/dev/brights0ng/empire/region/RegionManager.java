@@ -165,7 +165,14 @@ public final class RegionManager {
             return;
         }
         for (RegionRecord region : data.allRegions()) {
-            if (region.isWithinInflatedBounds(pos, 1)) {
+            boolean hit = region.isWithinInflatedBounds(pos, 1);
+            if (!hit && region.type() == RegionType.FISHERY && region.blockCount() > 0) {
+                int r = RegionRules.FISHERY_WATERS_RADIUS + 1;
+                hit = pos.getY() >= region.minY() - 1
+                        && pos.getX() >= region.minX() - r && pos.getX() <= region.maxX() + r
+                        && pos.getZ() >= region.minZ() - r && pos.getZ() <= region.maxZ() + r;
+            }
+            if (hit) {
                 region.bumpRevision();
                 prodRegion(overworld, region);
             }
@@ -271,12 +278,17 @@ public final class RegionManager {
             return;
         }
 
-        if (HomeRegionScanner.areChunksLoaded(overworld, region)) {
+        boolean chunksLoaded = region.type() == RegionType.FISHERY
+                ? FisheryRegionScanner.areStructuralChunksLoaded(overworld, region)
+                : HomeRegionScanner.areChunksLoaded(overworld, region);
+        if (chunksLoaded) {
             region.setDirtyFlag(false);
             if (region.type() == RegionType.HOME && region.origin() == RegionOrigin.AUTO) {
                 updateAutoHome(overworld, data, empire, region, gameTime);
             } else if (region.type() == RegionType.FARM && region.origin() == RegionOrigin.AUTO) {
                 updateAutoFarm(overworld, data, empire, region, gameTime, allowShrinkFields);
+            } else if (region.type() == RegionType.FISHERY && region.origin() == RegionOrigin.AUTO) {
+                updateAutoFishery(overworld, data, empire, region, gameTime);
             } else {
                 updateFixedRegion(overworld, data, empire, region, gameTime);
             }
@@ -357,6 +369,38 @@ public final class RegionManager {
         }
     }
 
+    private static void updateAutoFishery(ServerLevel overworld, EmpireSavedData data, EmpireRecord empire,
+                                          RegionRecord region, long gameTime) {
+        FisheryRegionScanner.RescanResult rescan = FisheryRegionScanner.rescan(overworld, data, empire, region);
+        if (rescan.seed() != region.seed()) {
+            region.setSeed(rescan.seed());
+            data.setDirty();
+        }
+        if (rescan.succeeded()) {
+            boolean shapeChanged = !region.blocks().equals(rescan.blocks());
+            if (shapeChanged) {
+                data.replaceRegionBlocks(region, rescan.blocks());
+            }
+            boolean roomsChanged = region.setRoomRecords(rescan.rooms(), java.util.Set.of());
+            if (roomsChanged) {
+                data.setDirty();
+            }
+            boolean becameValid = !region.valid();
+            if (becameValid) {
+                region.markValid();
+                SCHEDULED_EXPIRIES.remove(region.id());
+                data.setDirty();
+                CivilianOccupations.onWorkplaceValidityChanged(overworld, data, region);
+            }
+            if (shapeChanged || roomsChanged || becameValid) {
+                region.bumpRevision();
+                RegionNetwork.pushToEmpire(overworld, region.empireId());
+            }
+        } else {
+            applyInvalid(overworld, data, region, rescan.failure(), gameTime);
+        }
+    }
+
     private static void updateFixedRegion(ServerLevel overworld, EmpireSavedData data, EmpireRecord empire,
                                           RegionRecord region, long gameTime) {
         boolean roomsChanged = region.type() == RegionType.HOME
@@ -364,6 +408,7 @@ public final class RegionManager {
         RegionInvalidReason reason = switch (region.type()) {
             case HOME -> HomeRegionScanner.validate(overworld, data, empire, region);
             case FARM -> FarmRegionScanner.validate(overworld, data, empire, region);
+            case FISHERY -> FisheryRegionScanner.validate(overworld, data, empire, region);
         };
         if (reason == RegionInvalidReason.NONE) {
             boolean becameValid = !region.valid();

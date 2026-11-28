@@ -33,6 +33,18 @@ public interface WorkSlotProvider {
                             new FarmerStandByShedTask(locations)
                     );
                 }
+                case FISHER -> {
+                    FishWorkScanner scanner = new FishWorkScanner();
+                    yield List.of(
+                            new FisherEndShiftStoreTask(scanner),
+                            new FisherDumpToStorageTask(scanner),
+                            new ChaseEscapedFishTask(scanner),
+                            new FisherFetchRodTask(scanner),
+                            new FishDockTask(scanner),
+                            new FisherPickupDropsTask(scanner),
+                            new FisherStandByShedTask(locations)
+                    );
+                }
                 case UNEMPLOYED -> List.of();
             };
         }

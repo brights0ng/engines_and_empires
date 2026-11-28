@@ -186,16 +186,24 @@ class RegionGeometryTest {
             assertEquals(type, RegionGeometry.typeForStyle(style));
         }
 
-        // Farm shed/field and selected styles are all distinct from each other and from invalid/separator.
+        // Farm and Fishery shed/field/dock/waters and selected styles are all distinct from each other and invalid/separator.
         int shed = RegionGeometry.styleFor(RegionType.FARM, RoomLabel.SHED, true, false);
         int shedSel = RegionGeometry.styleFor(RegionType.FARM, RoomLabel.SHED, true, true);
         int field = RegionGeometry.styleFor(RegionType.FARM, RoomLabel.FIELD, true, false);
         int fieldSel = RegionGeometry.styleFor(RegionType.FARM, RoomLabel.FIELD, true, true);
+        int fShed = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.SHED, true, false);
+        int fShedSel = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.SHED, true, true);
+        int fDock = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.DOCK, true, false);
+        int fDockSel = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.DOCK, true, true);
+        int fWaters = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.WATERS, true, false);
+        int fWatersSel = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.WATERS, true, true);
         int homeSel = RegionGeometry.styleFor(RegionType.HOME, null, true, true);
         int invSel = RegionGeometry.styleFor(RegionType.FARM, RoomLabel.SHED, false, true);
         Set<Integer> distinct = Set.of(
                 RegionGeometry.STYLE_INVALID, RegionGeometry.STYLE_SEPARATOR,
-                shed, shedSel, field, fieldSel, homeSel, invSel);
-        assertEquals(8, distinct.size());
+                shed, shedSel, field, fieldSel,
+                fShed, fShedSel, fDock, fDockSel, fWaters, fWatersSel,
+                homeSel, invSel);
+        assertEquals(14, distinct.size());
     }
 }

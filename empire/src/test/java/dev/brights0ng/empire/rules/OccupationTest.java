@@ -23,25 +23,35 @@ class OccupationTest {
         assertEquals(Occupation.UNEMPLOYED, Occupation.byId("unemployed"));
         assertEquals(Occupation.FARMER, Occupation.byId("farmer"));
         assertEquals(Occupation.FARMER, Occupation.byId("FARMER"));
+        assertEquals(Occupation.FISHER, Occupation.byId("fisher"));
+        assertEquals(Occupation.FISHER, Occupation.byId("FISHER"));
         assertNull(Occupation.byId(null));
         assertNull(Occupation.byId(""));
         assertNull(Occupation.byId("blacksmith"));
 
         assertEquals(Occupation.FARMER, Occupation.forRegionType(RegionType.FARM));
+        assertEquals(Occupation.FISHER, Occupation.forRegionType(RegionType.FISHERY));
         assertNull(Occupation.forRegionType(RegionType.HOME));
         assertNull(Occupation.forRegionType(null));
     }
 
     @Test
-    void farmerDefaultsAndRegionCapacity() {
+    void farmerAndFisherDefaultsAndRegionCapacity() {
         assertFalse(Occupation.UNEMPLOYED.isEmployed());
         assertTrue(Occupation.FARMER.isEmployed());
         assertEquals(RegionType.FARM, Occupation.FARMER.workplaceType());
         assertFalse(Occupation.FARMER.indoor(), "farmer work is outdoor (04:00-16:00)");
         assertEquals(CivilianSchedule.DEFAULT_WORK_ASK_TICKS, Occupation.FARMER.defaultDailyAskTicks());
 
+        assertTrue(Occupation.FISHER.isEmployed());
+        assertEquals(RegionType.FISHERY, Occupation.FISHER.workplaceType());
+        assertFalse(Occupation.FISHER.indoor(), "fisher work is outdoor (04:00-16:00)");
+        assertEquals(CivilianSchedule.DEFAULT_WORK_ASK_TICKS, Occupation.FISHER.defaultDailyAskTicks());
+
         assertEquals(1, RegionRules.FARM_MAX_WORKERS);
+        assertEquals(1, RegionRules.FISHERY_MAX_WORKERS);
         assertEquals(1, RegionRules.workerCapacity(RegionType.FARM));
+        assertEquals(1, RegionRules.workerCapacity(RegionType.FISHERY));
         assertEquals(0, RegionRules.workerCapacity(RegionType.HOME));
         assertEquals(0, RegionRules.workerCapacity(null));
     }

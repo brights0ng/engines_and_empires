@@ -16,6 +16,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.UseAnim;
+import net.neoforged.neoforge.common.ItemAbilities;
 
 /** A civilian as a slim player (outer layer on) in its composed skin, with its speech bubble above its name. */
 public class CivilianRenderer extends HumanoidMobRenderer<CivilianEntity, PlayerModel<CivilianEntity>> {
@@ -53,6 +54,9 @@ public class CivilianRenderer extends HumanoidMobRenderer<CivilianEntity, Player
                 if (arm == HumanoidArm.RIGHT) model.rightArmPose = HumanoidModel.ArmPose.ITEM;
                 else model.leftArmPose = HumanoidModel.ArmPose.ITEM;
             }
+        } else if (civilian.isFishingCast() || civilian.getMainHandItem().canPerformAction(ItemAbilities.FISHING_ROD_CAST)) {
+            if (civilian.getMainArm() == HumanoidArm.RIGHT) model.rightArmPose = HumanoidModel.ArmPose.ITEM;
+            else model.leftArmPose = HumanoidModel.ArmPose.ITEM;
         }
         boolean roughLift = civilian.isRoughSleeping() && !civilian.isSleeping();
         if (roughLift) {

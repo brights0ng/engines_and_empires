@@ -20,6 +20,20 @@ public final class RegionRules {
     public static final int FARM_FIELD_MAX_BLOCKS = 5000;
     /** PROVISIONAL: maximum assigned farmers per {@code FARM} region (Bright, 2026-11-25). */
     public static final int FARM_MAX_WORKERS = 1;
+    /** Maximum block count for a single {@code FISHERY} shed room. */
+    public static final int FISHERY_SHED_MAX_BLOCKS = 500;
+    /** Maximum block count for a single {@code FISHERY} dock room (Bright, 2026-11-27). */
+    public static final int FISHERY_DOCK_MAX_BLOCKS = 500;
+    /** Minimum valid sky-exposed water blocks for a {@code FISHERY} waters room (Bright, 2026-11-27). */
+    public static final int FISHERY_WATERS_MIN_BLOCKS = 10;
+    /** Maximum water blocks selected per {@code FISHERY} waters room (Bright, 2026-11-27). */
+    public static final int FISHERY_WATERS_MAX_BLOCKS = 5000;
+    /** Maximum distance in blocks from a {@code DOCK} block when collecting {@code WATERS} (Bright, 2026-11-27). */
+    public static final int FISHERY_WATERS_RADIUS = 10;
+    /** {@code WATERS} block count at which fishing reaches 100% vanilla catch rate (Bright, 2026-11-27). */
+    public static final int FISHERY_WATERS_FULL_RATE_BLOCKS = 100;
+    /** PROVISIONAL: maximum assigned fishers per {@code FISHERY} region (Bright, 2026-11-27). */
+    public static final int FISHERY_MAX_WORKERS = 1;
     /** Ticks an invalid {@link RegionOrigin#AUTO} region persists before automatic deletion (3 MC days, D7). */
     public static final long INVALID_AUTO_DELETE_TICKS = 72_000L;
 
@@ -30,6 +44,7 @@ public final class RegionRules {
         }
         return switch (type) {
             case FARM -> FARM_MAX_WORKERS;
+            case FISHERY -> FISHERY_MAX_WORKERS;
             case HOME -> 0;
         };
     }

@@ -1,8 +1,8 @@
-<!-- Written by Gemini (2026-11-27) from Bright's design decisions in this session. -->
+<!-- Written by Gemini (2026-11-27) from Bright's design decisions in this session; updated with Angling skill by Gemini (2026-11-27). -->
 # Empire: Occupational Skills (Cross-Job Action Domains)
 
-**Date:** 2026-11-27 · **Status:** built on branch `empire/occupational-skills` (worktree `../EnginesAndEmpires-empire`). In-game feel (visible rookie fumbles, progression pace across a working farm, sneak + right-click `Skills:` line, and `/empire debug civilian skills` display) remains for Bright to verify in a client.
-**Scope:** cross-job action-domain skill progression (`HARVESTING`, `CULTIVATION`, `LOGISTICS`, `EXCAVATION`, `CONSTRUCTION`), cubic XP progression curve (`0.0–1.0`, `24d` Competent / `192d` Mastered), speed/exhaustion/durability/produce-yield/rookie-fumble hooks wired into Level-4 atomic actions, trait-aligned starting skills for travellers and migrated v1–v4 saves, active-day decay with a 3-day grace window, sneak-click inspection, and `/empire debug civilian skills`.
+**Date:** 2026-11-27 · **Status:** v1 skills merged on `main`; `ANGLING` skill added on branch `empire/fisher` (worktree `../EnginesAndEmpires-empire`). In-game feel (visible rookie fumbles, progression pace across working farms/fisheries, sneak + right-click `Skills:` line, and `/empire debug civilian skills` display) remains for Bright to verify in a client.
+**Scope:** cross-job action-domain skill progression (`HARVESTING`, `CULTIVATION`, `LOGISTICS`, `EXCAVATION`, `CONSTRUCTION`, `ANGLING`), cubic XP progression curve (`0.0–1.0`, `24d` Competent / `192d` Mastered), speed/exhaustion/durability/produce-yield/fishing-loot/rookie-fumble hooks wired into Level-4 atomic actions, trait-aligned starting skills for travellers and migrated v1–v4 saves, active-day decay with a 3-day grace window, sneak-click inspection, and `/empire debug civilian skills`.
 
 ---
 
@@ -10,7 +10,7 @@
 
 | # | Decision |
 |---|---|
-| **D1** | **Cross-Job Action Domains (v1 Set):** Skills map to reusable Level-4 atomic actions rather than 1:1 occupations so experience transfers across jobs: **`Harvesting`** (crops, leaves, foraging), **`Cultivation`** (seeding + tilling soil, grouped so tilling stays trained and does not starve/decay), **`Logistics`** (container deposits/withdrawals across all jobs), **`Excavation`** (stone/ore/dirt/logs, ready for Mining/Treefelling), and **`Construction`** (placing structural blocks, ready for Building). |
+| **D1** | **Cross-Job Action Domains:** Skills map to reusable Level-4 atomic actions rather than 1:1 occupations so experience transfers across jobs: **`Harvesting`** (crops, leaves, foraging), **`Cultivation`** (seeding + tilling soil, grouped so tilling stays trained and does not starve/decay), **`Logistics`** (container deposits/withdrawals across all jobs), **`Excavation`** (stone/ore/dirt/logs, ready for Mining/Treefelling), **`Construction`** (placing structural blocks, ready for Building), and **`Angling`** (`0.65` motor / `0.35` cognitive; work and hobby fishing, gating fishing loot quality, cast speed, rod durability, and rookie fishing fumbles). |
 | **D2** | **Scale, Tiers & Cubic Curve (`24d` → `192d`):** Skill levels span `[0.0, 1.0]` across five bands: `Unskilled` (`0.00..<0.25`), `Simple` (`0.25..<0.50`), `Competent` (`0.50..<0.75`), `Advanced` (`0.75..<1.00`), and `Mastered` (`1.00`). Backed by cumulative XP on an exact cubic curve (`XP(s) = MAX_XP * s^3`, `MAX_XP = 19,200` at `100 XP/day`): `0.25` in `3` active workdays (`1h`), `0.50` in `24` days (`8h`), `0.75` in `81` days (`27h`), and `1.00` in `192` days (`2` MC years at `96` days/yr = `64h`). |
 | **D3** | **Per-Action XP with Time-Efficiency Scaling:** XP is earned strictly per completed action (no shift-length or wall-clock time-based XP). Per-action XP scales by `1 / speedMultiplier(level)` (`0.5x` XP/action at Advanced `2.0x` speed vs. Simple `1.0x`, while the cubic slope simultaneously demands `9x` more XP per unit of skill), multiplied by each skill's motor/cognitive trait learning blend (`motorLearningMultiplier` / `cognitiveLearningMultiplier`), Fulfilment `productivity` (`0.5x–1.0x`), and sleep consolidation (`0.5 + 0.5 * lastNight`, `1.0` before the first night). |
 | **D4** | **Starting Skills & Legacy Save Migration:** Newly spawned civilians/travellers roll `1–3` trait-aligned starting skills (most commonly `2`) in `[0.05, 0.50]` biased by `CivilianSkill.startingAffinity(traits)`. Legacy v1–v4 `CivilianRecord`s (without `"skills"`) migrate deterministically via UUID + saved traits into trait-aligned starting skills. |
@@ -31,9 +31,17 @@
 | `COLD_FATIGUE_FUMBLE_WEIGHT` | `0.50` | `rules.CivilianSkills` |
 | `HARVEST_CROP_BASE_XP` / `PLANT_CROP_BASE_XP` / `TILL_SOIL_BASE_XP` | `1.0` / `1.0` / `2.0` | `rules.CivilianSkills` |
 | `TRANSFER_BASE_XP` / `TRANSFER_XP_PER_STACK` / `TRANSFER_MAX_XP` | `4.0` / `2.0` / `20.0` | `rules.CivilianSkills` |
-| `EXCAVATE_BLOCK_BASE_XP` / `CONSTRUCT_BLOCK_BASE_XP` | `1.0` / `1.0` | `rules.CivilianSkills` |
+| `EXCAVATE_BLOCK_BASE_XP` / `CONSTRUCT_BLOCK_BASE_XP` / `FISH_CATCH_BASE_XP` | `1.0` / `1.0` / `6.0` | `rules.CivilianSkills` |
 | `FUMBLE_ATTEMPT_XP_FACTOR` | `0.5` | `rules.CivilianSkills` |
 | `START_SKILL_MIN_LEVEL` / `START_SKILL_MAX_LEVEL` | `0.05` / `0.50` | `rules.CivilianSkills` |
+
+### Angling Skill Hooks (`FisherUtility` & `CivilianFishingHook`)
+- **Junk probability (non-linear exponential):** $0.50 \times 10^{-2s}$ — exact `50%` at `0.0`, `5%` at `0.5`, `0.5%` at `1.0`.
+- **Treasure probability (linear, work fishing only):** $0.025 \times s$ — exact `0%` at `0.0`, `1.25%` at `0.5`, `2.5%` at `1.0` (always `0%` for `Activity.FISHING` hobby fishing).
+- **Fish probability:** remaining probability (`1 - junk - treasure`).
+- **Rookie fumbles (`0.0 <= s < 0.25`):** either a missed bite (catches nothing, half XP) or an escaped live flopping fish entity dropped off the line for the fisher to chase and kill manually (`ChaseEscapedFishAction`).
+- **Durability & speed:** uses the standard `CivilianSkills.toolDurabilityChance` (`100% -> 25%`), `speedMultiplier` (`0.5x -> 2.5x`), and `exhaustionMultiplier` (`1.0x -> 0.5x`).
+- **Lang key:** `skill.empire.angling` added in `en_us.json` (edited by Gemini).
 
 ---
 

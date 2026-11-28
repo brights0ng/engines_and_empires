@@ -41,6 +41,12 @@ public final class RegionClientCache {
             for (long key : snap.secondaryBlocks()) {
                 BLOCK_INDEX.put(key, snap);
             }
+            for (long key : snap.tertiaryBlocks()) {
+                BLOCK_INDEX.put(key, snap);
+            }
+            for (long key : snap.invalidRoomBlocks()) {
+                BLOCK_INDEX.put(key, snap);
+            }
             for (long key : snap.separators()) {
                 BLOCK_INDEX.put(key, snap);
             }

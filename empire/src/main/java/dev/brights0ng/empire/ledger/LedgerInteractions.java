@@ -13,6 +13,7 @@ import dev.brights0ng.empire.data.EmpireRecord;
 import dev.brights0ng.empire.data.EmpireSavedData;
 import dev.brights0ng.empire.data.RegionRecord;
 import dev.brights0ng.empire.region.FarmRegionScanner;
+import dev.brights0ng.empire.region.FisheryRegionScanner;
 import dev.brights0ng.empire.region.HomeRegionScanner;
 import dev.brights0ng.empire.region.RegionClientCache;
 import dev.brights0ng.empire.region.RegionManager;
@@ -239,12 +240,14 @@ public final class LedgerInteractions {
         BlockState state = level.getBlockState(clickedPos);
         boolean isBed = state.is(BlockTags.BEDS);
         boolean isComposter = FarmRegionScanner.isComposter(state);
-        boolean isHomeBlock = isBed || isComposter;
+        boolean isBarrel = FisheryRegionScanner.isBarrel(state);
+        boolean isHomeBlock = isBed || isComposter || isBarrel;
         RoomLabel farmBlockLabel = FarmRegionScanner.labelForClickedBlock(state);
+        RoomLabel fisheryBlockLabel = FisheryRegionScanner.labelForClickedBlock(level, clickedPos, state);
 
         if (level.isClientSide()) {
             if (shouldCancelClientClick(clickedPos, event.getFace(), event.getEntity().isShiftKeyDown(),
-                    isHomeBlock, farmBlockLabel)) {
+                    isHomeBlock, farmBlockLabel, fisheryBlockLabel)) {
                 event.setCanceled(true);
                 event.setCancellationResult(InteractionResult.SUCCESS);
             }
@@ -274,18 +277,22 @@ public final class LedgerInteractions {
         BlockPos targetPos = isBed ? resolveBedHead(serverLevel, clickedPos, state) : clickedPos;
         RegionRecord existing = data.regionAt(targetPos);
 
-        // If a player just placed a composter next to an existing farm and clicked it before the 1-tick deferred
-        // auto-reshape ran, flush adjacent dirty farms so the composter attaches to and selects that farm.
+        // If a player just placed a composter/barrel next to an existing farm/fishery and clicked it before the 1-tick
+        // deferred auto-reshape ran, flush adjacent dirty regions so it attaches to and selects that region.
         if (existing == null && isComposter) {
-            flushAdjacentDirtyFarms(serverLevel, data, empire, targetPos);
+            flushAdjacentDirtyWorkplaces(serverLevel, data, empire, targetPos, RegionType.FARM);
+            existing = data.regionAt(targetPos);
+        } else if (existing == null && isBarrel && (selected == null || selected.type() != RegionType.FARM)) {
+            flushAdjacentDirtyWorkplaces(serverLevel, data, empire, targetPos, RegionType.FISHERY);
             existing = data.regionAt(targetPos);
         }
 
         // For air-interior regions (such as HOME), clicking the floor or inner wall hits the solid shell block outside
         // region.blocks() while clickedPos.relative(face) is inside the room. Support that face-adjacent lookup when
         // shift-removing a room from the selected region or selecting an invalidated region.
-        if (existing == null && !isHomeBlock && event.getFace() != null
-                && !(selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null)) {
+        boolean addingRoomToSelected = (selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null)
+                || (selected != null && selected.type() == RegionType.FISHERY && fisheryBlockLabel != null);
+        if (existing == null && !isHomeBlock && event.getFace() != null && !addingRoomToSelected) {
             BlockPos facePos = clickedPos.relative(event.getFace());
             RegionRecord faceRegion = data.regionAt(facePos);
             if (faceRegion != null && faceRegion.empireId().equals(empire.id())) {
@@ -306,6 +313,8 @@ public final class LedgerInteractions {
                 if (player.isShiftKeyDown()) {
                     if (selected.type() == RegionType.FARM) {
                         handleRemoveFarmRoom(serverLevel, data, empire, player, selected, targetPos);
+                    } else if (selected.type() == RegionType.FISHERY) {
+                        handleRemoveFisheryRoom(serverLevel, data, empire, player, selected, targetPos);
                     } else if (selected.type() == RegionType.HOME) {
                         handleRemoveHomeRoom(serverLevel, data, empire, player, selected, targetPos);
                     }
@@ -325,7 +334,7 @@ public final class LedgerInteractions {
             }
 
             // 1c. Clicked inside another region of the player's empire.
-            if (!existing.valid() || isHomeBlockFor(existing.type(), isBed, isComposter)) {
+            if (!existing.valid() || isHomeBlockFor(existing.type(), isBed, isComposter, isBarrel)) {
                 cancelServer(event);
                 handleSelectExistingRegion(serverLevel, data, player, existing, targetPos);
                 return;
@@ -341,10 +350,18 @@ public final class LedgerInteractions {
         }
 
         // Case 2: clicked block is NOT in any existing region.
-        // 2a. Selected FARM + shed/field whitelisted block -> add or merge a room into the selected farm.
+        // 2a. Selected FARM + shed/field whitelisted block -> add or merge a room into the selected farm (takes
+        // priority over Barrel -> Fishery creation; Bright, 2026-11-27).
         if (selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null) {
             cancelServer(event);
             handleAddFarmRoom(serverLevel, data, empire, player, selected, targetPos);
+            return;
+        }
+
+        // 2a2. Selected FISHERY + shed/dock whitelisted block -> add or merge a room into the selected fishery.
+        if (selected != null && selected.type() == RegionType.FISHERY && fisheryBlockLabel != null) {
+            cancelServer(event);
+            handleAddFisheryRoom(serverLevel, data, empire, player, selected, targetPos);
             return;
         }
 
@@ -355,16 +372,24 @@ public final class LedgerInteractions {
             return;
         }
 
-        // 2c. Unclaimed composter (with no farm selected) -> scan and register a new AUTO FARM (and select it).
+        // 2c. Unclaimed composter -> scan and register a new AUTO FARM (and select it).
         if (isComposter) {
             cancelServer(event);
             handleCreateFarm(serverLevel, data, empire, player, targetPos);
+            return;
         }
-        // 2d. Non-home block outside any region (and not a farm room addition): interact normally.
+
+        // 2d. Unclaimed barrel (when no FARM is selected) -> scan and register a new AUTO FISHERY (and select it).
+        if (isBarrel) {
+            cancelServer(event);
+            handleCreateFishery(serverLevel, data, empire, player, targetPos);
+        }
+        // 2e. Non-home block outside any region (and not a workplace room addition): interact normally.
     }
 
     private static boolean shouldCancelClientClick(BlockPos clickedPos, Direction face, boolean shiftDown,
-                                                   boolean isHomeBlock, RoomLabel farmBlockLabel) {
+                                                   boolean isHomeBlock, RoomLabel farmBlockLabel,
+                                                   RoomLabel fisheryBlockLabel) {
         if (isHomeBlock) {
             return true;
         }
@@ -373,8 +398,9 @@ public final class LedgerInteractions {
             return true;
         }
         RegionPayloads.RegionSnapshot selected = RegionClientCache.selectedRegion();
-        boolean addingFarmRoom = selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null;
-        if (clickedSnap == null && face != null && !addingFarmRoom) {
+        boolean addingRoom = (selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null)
+                || (selected != null && selected.type() == RegionType.FISHERY && fisheryBlockLabel != null);
+        if (clickedSnap == null && face != null && !addingRoom) {
             RegionPayloads.RegionSnapshot faceSnap = RegionClientCache.regionAt(clickedPos.relative(face));
             if (faceSnap != null) {
                 if (!faceSnap.valid()) {
@@ -391,7 +417,7 @@ public final class LedgerInteractions {
         if (clickedSnap != null) {
             return true;
         }
-        return addingFarmRoom;
+        return addingRoom;
     }
 
     private static void cancelServer(PlayerInteractEvent.RightClickBlock event) {
@@ -399,15 +425,17 @@ public final class LedgerInteractions {
         event.setCancellationResult(InteractionResult.SUCCESS);
     }
 
-    private static boolean isHomeBlockFor(RegionType type, boolean isBed, boolean isComposter) {
-        return (type == RegionType.HOME && isBed) || (type == RegionType.FARM && isComposter);
+    private static boolean isHomeBlockFor(RegionType type, boolean isBed, boolean isComposter, boolean isBarrel) {
+        return (type == RegionType.HOME && isBed)
+                || (type == RegionType.FARM && isComposter)
+                || (type == RegionType.FISHERY && isBarrel);
     }
 
-    private static void flushAdjacentDirtyFarms(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
-                                                BlockPos pos) {
+    private static void flushAdjacentDirtyWorkplaces(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                                     BlockPos pos, RegionType type) {
         long now = level.getGameTime();
         for (RegionRecord region : java.util.List.copyOf(data.regionsOf(empire.id()))) {
-            if (region.type() == RegionType.FARM
+            if (region.type() == type
                     && region.isDirtyFlag()
                     && region.isWithinInflatedBounds(pos, 1)) {
                 RegionManager.updateRegion(level, data, region, now);
@@ -427,6 +455,8 @@ public final class LedgerInteractions {
             reportHomeStatus(level, player, existing, pos, wasValid);
         } else if (existing.type() == RegionType.FARM) {
             reportFarmSelection(level, data, player, existing, pos, wasValid);
+        } else if (existing.type() == RegionType.FISHERY) {
+            reportFisherySelection(level, data, player, existing, pos, wasValid);
         }
     }
 
@@ -498,6 +528,8 @@ public final class LedgerInteractions {
             reportHomeStatus(level, player, selected, pos, wasValid);
         } else if (selected.type() == RegionType.FARM) {
             reportFarmRoomStatus(level, data, player, selected, pos, wasValid);
+        } else if (selected.type() == RegionType.FISHERY) {
+            reportFisheryRoomStatus(level, data, player, selected, pos, wasValid);
         }
     }
 
@@ -610,6 +642,149 @@ public final class LedgerInteractions {
                 ? "message.empire.ledger.farm.room_removed_shed"
                 : "message.empire.ledger.farm.room_removed_field";
         player.displayClientMessage(Component.translatable(kindKey, farm.rooms().size()), true);
+    }
+
+    private static void handleCreateFishery(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                            Player player, BlockPos barrelPos) {
+        long chunk = ChunkKeys.pack(barrelPos.getX() >> 4, barrelPos.getZ() >> 4);
+        if (!empire.state().staked().contains(chunk)) {
+            failFishery(player, RegionInvalidReason.UNSTAKED);
+            return;
+        }
+
+        FisheryRegionScanner.ScanResult scan = FisheryRegionScanner.scanNewFishery(
+                level, data, empire, barrelPos, RegionOrigin.AUTO);
+        if (!scan.succeeded()) {
+            failFishery(player, scan.failure());
+            return;
+        }
+
+        RegionRecord created = scan.region();
+        data.addRegion(created);
+        LedgerSelection.select(level, player, created.id());
+        RegionNetwork.pushToEmpire(level, empire.id());
+        playPageTurn(level, barrelPos, 1.1F);
+        player.displayClientMessage(Component.translatable(
+                "message.empire.ledger.fishery.created",
+                created.blockCount(),
+                created.storageBlocks().size(),
+                CivilianOccupations.activeWorkerCount(data, created),
+                RegionRules.workerCapacity(RegionType.FISHERY)), true);
+    }
+
+    private static void handleAddFisheryRoom(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                             Player player, RegionRecord fishery, BlockPos pos) {
+        FisheryRegionScanner.AddRoomResult result = FisheryRegionScanner.addRoom(level, data, empire, fishery, pos);
+        if (!result.succeeded()) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.room_failed", reasonComponent(result.failure())), true);
+            return;
+        }
+
+        RegionNetwork.pushToEmpire(level, empire.id());
+        playPageTurn(level, pos, 1.1F);
+        RegionRecord.RoomRecord room = result.room();
+        if (room == null) {
+            return;
+        }
+        String action = result.merged() ? "merged" : "added";
+        if (room.isShed()) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.shed_" + action,
+                    room.blockCount(),
+                    room.storageCount()), true);
+        } else {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.dock_" + action,
+                    room.blockCount(),
+                    result.watersBlockCount()), true);
+        }
+    }
+
+    private static void handleRemoveFisheryRoom(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                                Player player, RegionRecord fishery, BlockPos pos) {
+        FisheryRegionScanner.RemoveRoomResult result = FisheryRegionScanner.removeRoomAt(
+                level, data, fishery, pos, level.getGameTime());
+        if (result.outcome() == FisheryRegionScanner.RemoveOutcome.NONE) {
+            return;
+        }
+        if (result.outcome() == FisheryRegionScanner.RemoveOutcome.DELETED_REGION) {
+            LedgerSelection.clearForRegion(level, fishery.id());
+            RegionNetwork.pushToEmpire(level, empire.id());
+            playPageTurn(level, pos, 0.85F);
+            player.displayClientMessage(Component.translatable("message.empire.ledger.fishery.deleted"), true);
+            return;
+        }
+        RegionNetwork.pushToEmpire(level, empire.id());
+        playPageTurn(level, pos, 0.9F);
+        String kindKey = result.removedLabel() == RoomLabel.SHED
+                ? "message.empire.ledger.fishery.room_removed_shed"
+                : "message.empire.ledger.fishery.room_removed_dock";
+        player.displayClientMessage(Component.translatable(kindKey, fishery.rooms().size()), true);
+    }
+
+    private static void reportFisherySelection(ServerLevel level, EmpireSavedData data, Player player,
+                                               RegionRecord fishery, BlockPos pos, boolean wasValid) {
+        if (fishery.valid()) {
+            playPageTurn(level, pos, wasValid ? 1.0F : 1.1F);
+            String key = wasValid ? "message.empire.ledger.fishery.selected" : "message.empire.ledger.fishery.restored";
+            player.displayClientMessage(Component.translatable(
+                    key,
+                    fishery.roomCountWithLabel(RoomLabel.SHED),
+                    fishery.validRoomCountWithLabel(RoomLabel.DOCK),
+                    fishery.roomCountWithLabel(RoomLabel.WATERS),
+                    fishery.storageBlocks().size(),
+                    CivilianOccupations.activeWorkerCount(data, fishery),
+                    RegionRules.workerCapacity(RegionType.FISHERY)), true);
+        } else {
+            playPageTurn(level, pos, 0.9F);
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.invalid", reasonComponent(fishery.invalidReason())), true);
+        }
+    }
+
+    private static void reportFisheryRoomStatus(ServerLevel level, EmpireSavedData data, Player player,
+                                                RegionRecord fishery, BlockPos pos, boolean wasValid) {
+        if (!fishery.valid()) {
+            playPageTurn(level, pos, 0.9F);
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.invalid", reasonComponent(fishery.invalidReason())), true);
+            return;
+        }
+        playPageTurn(level, pos, wasValid ? 1.0F : 1.1F);
+        RegionRecord.RoomRecord room = fishery.roomAt(pos);
+        if (room != null && room.isShed()) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.room_status_shed",
+                    room.blockCount(),
+                    room.storageCount()), true);
+        } else if (room != null && room.isDock()) {
+            if (!room.isValid()) {
+                player.displayClientMessage(Component.translatable(
+                        "message.empire.ledger.fishery.room_status_dock_invalid", room.blockCount()), true);
+            } else {
+                player.displayClientMessage(Component.translatable(
+                        "message.empire.ledger.fishery.room_status_dock", room.blockCount()), true);
+            }
+        } else if (room != null && room.isWaters()) {
+            int ratePct = (int) Math.round(dev.brights0ng.empire.rules.FisherUtility.waterRateMultiplier(room.blockCount()) * 100.0);
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.room_status_waters", room.blockCount(), ratePct), true);
+        } else {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.fishery.selected",
+                    fishery.roomCountWithLabel(RoomLabel.SHED),
+                    fishery.validRoomCountWithLabel(RoomLabel.DOCK),
+                    fishery.roomCountWithLabel(RoomLabel.WATERS),
+                    fishery.storageBlocks().size(),
+                    CivilianOccupations.activeWorkerCount(data, fishery),
+                    RegionRules.workerCapacity(RegionType.FISHERY)), true);
+        }
+    }
+
+    private static void failFishery(Player player, RegionInvalidReason reason) {
+        player.displayClientMessage(
+                Component.translatable("message.empire.ledger.fishery.failed", reasonComponent(reason)), true);
     }
 
     private static void handleRemoveHomeRoom(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
