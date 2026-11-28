@@ -31,6 +31,9 @@ public final class MoveToAction implements CivilianAction {
     @Nullable
     private final LocationKey toKey;
     private final int timeoutTicks;
+    private final boolean exactStand;
+    private final double exactStandY;
+    private final double exactHorizTolerance;
 
     private int elapsedTicks;
     private int repathTicks;
@@ -43,16 +46,34 @@ public final class MoveToAction implements CivilianAction {
 
     public MoveToAction(BlockPos target, double reach, double speedMod,
                         @Nullable LocationKey fromKey, @Nullable LocationKey toKey, int timeoutTicks) {
-        this.target = target.immutable();
-        this.reach = Math.max(1.0, reach);
-        this.speedMod = speedMod;
-        this.fromKey = fromKey;
-        this.toKey = toKey;
-        this.timeoutTicks = Math.max(40, timeoutTicks);
+        this(target, Math.max(1.0, reach), speedMod, fromKey, toKey, timeoutTicks, false, target.getY(), 0.0);
     }
 
     public MoveToAction(BlockPos target, double reach, @Nullable LocationKey fromKey, @Nullable LocationKey toKey) {
         this(target, reach, DEFAULT_WALK_SPEED, fromKey, toKey, DEFAULT_TIMEOUT_TICKS);
+    }
+
+    /**
+     * Walks the civilian squarely onto the center of {@code target} at surface height {@code standY}, using
+     * {@code MoveControl} for the final sub-block step so the civilian physically stands on that block.
+     */
+    public static MoveToAction exactStand(BlockPos target, double standY, double horizTolerance, int timeoutTicks) {
+        return new MoveToAction(target, 1.0, DEFAULT_WALK_SPEED, null, null, timeoutTicks,
+                true, standY, Math.max(0.25, horizTolerance));
+    }
+
+    private MoveToAction(BlockPos target, double reach, double speedMod,
+                         @Nullable LocationKey fromKey, @Nullable LocationKey toKey, int timeoutTicks,
+                         boolean exactStand, double exactStandY, double exactHorizTolerance) {
+        this.target = target.immutable();
+        this.reach = reach;
+        this.speedMod = speedMod;
+        this.fromKey = fromKey;
+        this.toKey = toKey;
+        this.timeoutTicks = Math.max(40, timeoutTicks);
+        this.exactStand = exactStand;
+        this.exactStandY = exactStandY;
+        this.exactHorizTolerance = exactHorizTolerance;
     }
 
     public BlockPos target() {
@@ -95,12 +116,21 @@ public final class MoveToAction implements CivilianAction {
         CivilianEntity civ = ctx.civilian();
         elapsedTicks++;
 
-        if (target.closerToCenterThan(civ.position(), reach)) {
+        if (hasArrived(civ)) {
             civ.getNavigation().stop();
             if (fromKey != null && toKey != null && fromKey != toKey && elapsedTicks > 0) {
                 civ.routeMemory().recordTrip(fromKey, toKey, elapsedTicks, baselineTicks);
             }
             return Status.SUCCEEDED;
+        }
+
+        if (exactStand) {
+            double dx = civ.getX() - (target.getX() + 0.5);
+            double dz = civ.getZ() - (target.getZ() + 0.5);
+            double dy = Math.abs(civ.getY() - exactStandY);
+            if ((dx * dx + dz * dz) <= 1.25 * 1.25 && dy <= 0.75 && civ.getNavigation().isDone()) {
+                civ.getMoveControl().setWantedPosition(target.getX() + 0.5, exactStandY, target.getZ() + 0.5, speedMod);
+            }
         }
 
         progressTicks++;
@@ -134,7 +164,18 @@ public final class MoveToAction implements CivilianAction {
         ctx.civilian().getNavigation().stop();
     }
 
+    private boolean hasArrived(CivilianEntity civ) {
+        if (!exactStand) {
+            return target.closerToCenterThan(civ.position(), reach);
+        }
+        double dx = civ.getX() - (target.getX() + 0.5);
+        double dz = civ.getZ() - (target.getZ() + 0.5);
+        double dy = Math.abs(civ.getY() - exactStandY);
+        return (dx * dx + dz * dz) <= exactHorizTolerance * exactHorizTolerance && dy <= 0.65;
+    }
+
     private void issueMove(CivilianEntity civ) {
-        civ.getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, speedMod);
+        double y = exactStand ? exactStandY : target.getY();
+        civ.getNavigation().moveTo(target.getX() + 0.5, y, target.getZ() + 0.5, speedMod);
     }
 }

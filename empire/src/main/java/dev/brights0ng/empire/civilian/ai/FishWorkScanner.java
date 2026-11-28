@@ -2,17 +2,19 @@
 package dev.brights0ng.empire.civilian.ai;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 
 import javax.annotation.Nullable;
 
-import dev.brights0ng.empire.civilian.CivilianBeds;
+import dev.brights0ng.empire.EmpireContent;
 import dev.brights0ng.empire.civilian.CivilianEntity;
 import dev.brights0ng.empire.data.EmpireRecord;
 import dev.brights0ng.empire.data.RegionRecord;
@@ -21,18 +23,28 @@ import dev.brights0ng.empire.region.FisheryRegionScanner;
 import dev.brights0ng.empire.rules.BlockKeys;
 import dev.brights0ng.empire.rules.CivilianPreferences.Activity;
 import dev.brights0ng.empire.rules.Occupation;
-import dev.brights0ng.empire.rules.RegionRules;
 import dev.brights0ng.empire.rules.RegionType;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 
@@ -46,8 +58,16 @@ public final class FishWorkScanner {
     private static final double MIN_CAST_DIST_SQ = 1.5 * 1.5;
     private static final double IDEAL_CAST_DIST = 4.5;
     private static final double MAX_CAST_DIST_SQ = 10.5 * 10.5;
+    private static final double OUTWARD_WATER_RADIUS_SQ = 8.0 * 8.0;
 
-    public record FishingSpot(BlockPos standPos, BlockPos waterSurfacePos, int watersBlockCount, int dockRoomIndex) {
+    public record FishingSpot(
+            BlockPos dockPos,
+            BlockPos standPos,
+            double standY,
+            BlockPos waterSurfacePos,
+            int watersBlockCount,
+            int dockRoomIndex
+    ) {
     }
 
     public record FisherySnapshot(
@@ -222,16 +242,20 @@ public final class FishWorkScanner {
                 if (y > dockMaxY) dockMaxY = y;
                 if (z > dockMaxZ) dockMaxZ = z;
 
-                BlockPos standPos = new BlockPos(x, y + 1, z);
-                if (!seenStandSpots.add(standPos.asLong())) {
+                BlockPos dockPos = new BlockPos(x, y, z);
+                if (!seenStandSpots.add(dockPos.asLong())) {
                     continue;
                 }
-                if (!level.hasChunkAt(standPos) || !CivilianBeds.isStandable(level, standPos)) {
+                double standY = dockStandTopY(level, dockPos);
+                if (Double.isNaN(standY)) {
                     continue;
                 }
-                SurfaceWater bestWater = pickBestCastTarget(standPos, surfaceWaters);
+                BlockPos standPos = BlockPos.containing(x + 0.5, standY, z + 0.5);
+                SurfaceWater bestWater = pickBestCastTarget(level, dockPos, standY, surfaceWaters);
                 if (bestWater != null) {
-                    fishingSpots.add(new FishingSpot(standPos, bestWater.pos(), bestWater.watersBlockCount(), roomIndex));
+                    fishingSpots.add(new FishingSpot(
+                            dockPos, standPos, standY,
+                            bestWater.pos(), bestWater.watersBlockCount(), roomIndex));
                 }
             }
         }
@@ -267,18 +291,100 @@ public final class FishWorkScanner {
     private record SurfaceWater(BlockPos pos, int watersBlockCount) {
     }
 
-    /** Picks a clear surface water target near {@code standPos}, preferring ~3–6 blocks out and largest waters room. */
+    /**
+     * Returns the walkable surface Y coordinate on top of {@code dockPos}, or {@link Double#NaN} if the dock block
+     * cannot be safely stood on. Supports waterlogged top slabs, stairs, and top trapdoors in addition to full dock
+     * blocks while rejecting fences/walls, submerged bottom slabs, narrow open trapdoors, and blocked headroom.
+     */
+    public static double dockStandTopY(ServerLevel level, BlockPos dockPos) {
+        if (!level.hasChunkAt(dockPos)) {
+            return Double.NaN;
+        }
+        BlockState floor = level.getBlockState(dockPos);
+        if (floor.is(Blocks.MAGMA_BLOCK) || floor.is(Blocks.CACTUS)
+                || floor.is(BlockTags.FIRE) || floor.is(BlockTags.CAMPFIRES)
+                || isBonfireBlock(floor)) {
+            return Double.NaN;
+        }
+        VoxelShape shape = floor.getCollisionShape(level, dockPos);
+        if (shape.isEmpty()) {
+            return Double.NaN;
+        }
+        AABB bounds = shape.bounds();
+        double maxY = bounds.maxY;
+        if (maxY < 0.5 || maxY > 1.0) {
+            return Double.NaN;
+        }
+        if (bounds.getXsize() < 0.5 || bounds.getZsize() < 0.5) {
+            return Double.NaN;
+        }
+        if (FisheryRegionScanner.isWaterlogged(floor) && maxY < 0.875) {
+            // Submerged waterlogged bottom slab sits below the water surface.
+            return Double.NaN;
+        }
+        BlockPos feet = dockPos.above();
+        BlockPos head = feet.above();
+        if (!isClearAirSpace(level, feet) || !isClearAirSpace(level, head)) {
+            return Double.NaN;
+        }
+        return dockPos.getY() + maxY;
+    }
+
+    private static boolean isClearAirSpace(ServerLevel level, BlockPos pos) {
+        if (!level.hasChunkAt(pos)) {
+            return false;
+        }
+        BlockState state = level.getBlockState(pos);
+        return state.getCollisionShape(level, pos).isEmpty()
+                && state.getFluidState().isEmpty()
+                && !state.is(BlockTags.FIRE)
+                && !state.is(BlockTags.CAMPFIRES)
+                && !isBonfireBlock(state);
+    }
+
+    private static boolean isBonfireBlock(BlockState state) {
+        return state.is(EmpireContent.BONFIRE.get()) || state.is(EmpireContent.BONFIRE_PART.get());
+    }
+
+    /**
+     * Picks an unobstructed open-surface water block from {@code dockPos}, strongly aligned with the outward direction
+     * of the surrounding {@code WATERS} so fishers face and cast straight out into the water rather than sideways.
+     */
     @Nullable
-    private static SurfaceWater pickBestCastTarget(BlockPos standPos, List<SurfaceWater> surfaceWaters) {
+    private static SurfaceWater pickBestCastTarget(ServerLevel level, BlockPos dockPos, double standY,
+                                                   List<SurfaceWater> surfaceWaters) {
         if (surfaceWaters.isEmpty()) {
             return null;
         }
-        SurfaceWater best = null;
-        double bestScore = Double.MAX_VALUE;
+        // Compute outward unit vector toward nearby open surface waters.
+        double sumX = 0.0;
+        double sumZ = 0.0;
         for (SurfaceWater sw : surfaceWaters) {
-            double dx = sw.pos().getX() - standPos.getX();
-            double dy = sw.pos().getY() - standPos.getY();
-            double dz = sw.pos().getZ() - standPos.getZ();
+            double dx = sw.pos().getX() - dockPos.getX();
+            double dz = sw.pos().getZ() - dockPos.getZ();
+            double d2 = dx * dx + dz * dz;
+            if (d2 >= 1.0 && d2 <= OUTWARD_WATER_RADIUS_SQ) {
+                double d = Math.sqrt(d2);
+                double weight = 1.0 / d;
+                sumX += (dx / d) * weight;
+                sumZ += (dz / d) * weight;
+            }
+        }
+        double outLen = Math.hypot(sumX, sumZ);
+        double outX = outLen > 1e-4 ? sumX / outLen : 0.0;
+        double outZ = outLen > 1e-4 ? sumZ / outLen : 0.0;
+        boolean hasOutDir = outLen > 1e-4;
+
+        Vec3 eye = new Vec3(dockPos.getX() + 0.5, standY + 1.5, dockPos.getZ() + 0.5);
+        SurfaceWater bestClear = null;
+        double bestClearScore = Double.MAX_VALUE;
+        SurfaceWater bestFallback = null;
+        double bestFallbackScore = Double.MAX_VALUE;
+
+        for (SurfaceWater sw : surfaceWaters) {
+            double dx = sw.pos().getX() - dockPos.getX();
+            double dy = sw.pos().getY() - dockPos.getY();
+            double dz = sw.pos().getZ() - dockPos.getZ();
             if (dy > 1.5 || dy < -6.5) {
                 continue;
             }
@@ -287,50 +393,101 @@ public final class FishWorkScanner {
                 continue;
             }
             double dist = Math.sqrt(horizSq);
-            double score = Math.abs(dist - IDEAL_CAST_DIST) + Math.abs(dy + 1.0) * 0.5;
-            if (best == null || score < bestScore) {
-                best = sw;
-                bestScore = score;
+            double alignPenalty = 0.0;
+            if (hasOutDir) {
+                double dot = (dx / dist) * outX + (dz / dist) * outZ;
+                alignPenalty = (1.0 - dot) * 4.0;
+            }
+            double score = Math.abs(dist - IDEAL_CAST_DIST) + alignPenalty + Math.abs(dy) * 0.5;
+            if (hasClearCastLine(level, eye, sw.pos())) {
+                if (bestClear == null || score < bestClearScore) {
+                    bestClear = sw;
+                    bestClearScore = score;
+                }
+            } else if (bestFallback == null || score < bestFallbackScore) {
+                bestFallback = sw;
+                bestFallbackScore = score;
             }
         }
-        if (best != null) {
-            return best;
+        if (bestClear != null) {
+            return bestClear;
         }
-        // Fallback: allow immediate adjacent water block if pond is very tight.
+        if (bestFallback != null) {
+            return bestFallback;
+        }
+        // Tight pond fallback: allow immediate adjacent surface water block.
         for (SurfaceWater sw : surfaceWaters) {
-            double d2 = sw.pos().distSqr(standPos);
-            if (d2 <= MAX_CAST_DIST_SQ && (best == null || d2 < bestScore)) {
-                best = sw;
-                bestScore = d2;
+            double d2 = sw.pos().distSqr(dockPos);
+            if (d2 >= 0.5 && d2 <= MAX_CAST_DIST_SQ && (bestFallback == null || d2 < bestFallbackScore)) {
+                bestFallback = sw;
+                bestFallbackScore = d2;
             }
         }
-        return best;
+        return bestFallback;
+    }
+
+    private static boolean hasClearCastLine(ServerLevel level, Vec3 eye, BlockPos waterSurfacePos) {
+        Vec3 target = new Vec3(waterSurfacePos.getX() + 0.5, waterSurfacePos.getY() + 0.9, waterSurfacePos.getZ() + 0.5);
+        BlockHitResult hit = level.clip(new ClipContext(
+                eye, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
+        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(waterSurfacePos);
     }
 
     /**
-     * Picks a standable fishing spot from {@code snap}, preferring spots closer to the water edge (shorter cast
-     * distance to open surface water) and closer to the fisher.
+     * Picks a random standable, pathfindable {@code DOCK} spot from {@code snap} (at any height), falling back to a
+     * random standable dock spot only if pathfinding cannot confirm reachability from the civilian's current distance.
      */
     @Nullable
-    public static FishingSpot chooseBestSpot(CivilianEntity civ, FisherySnapshot snap) {
+    public static FishingSpot chooseRandomSpot(CivilianEntity civ, FisherySnapshot snap,
+                                               Set<BlockPos> excludedDockBlocks,
+                                               @Nullable BlockPos avoidDockPos) {
         if (snap.fishingSpots().isEmpty()) {
             return null;
         }
-        BlockPos civPos = civ.blockPosition();
-        FishingSpot best = null;
-        double bestScore = Double.MAX_VALUE;
+        List<FishingSpot> pool = new ArrayList<>(snap.fishingSpots().size());
         for (FishingSpot spot : snap.fishingSpots()) {
-            double walkDist = Math.sqrt(spot.standPos().distSqr(civPos));
-            double castDist = Math.sqrt(spot.standPos().distSqr(spot.waterSurfacePos()));
-            // Prefer spots right along the dock edge facing open water while still factoring in walk distance.
-            double score = castDist * 2.0 + walkDist * 0.5
-                    - Math.min(RegionRules.FISHERY_WATERS_FULL_RATE_BLOCKS, spot.watersBlockCount()) * 0.05;
-            if (best == null || score < bestScore) {
-                best = spot;
-                bestScore = score;
+            if (!excludedDockBlocks.contains(spot.dockPos())) {
+                pool.add(spot);
             }
         }
-        return best;
+        if (pool.isEmpty()) {
+            pool.addAll(snap.fishingSpots());
+        }
+        if (avoidDockPos != null && pool.size() > 1) {
+            List<FishingSpot> withoutAvoid = new ArrayList<>(pool.size() - 1);
+            for (FishingSpot spot : pool) {
+                if (!spot.dockPos().equals(avoidDockPos)) {
+                    withoutAvoid.add(spot);
+                }
+            }
+            if (!withoutAvoid.isEmpty()) {
+                pool = withoutAvoid;
+            }
+        }
+
+        // Shuffle candidates randomly and pick the first standable dock block the civilian can actually pathfind to.
+        Collections.shuffle(pool, new Random(civ.getRandom().nextLong()));
+        int pathChecks = Math.min(pool.size(), 12);
+        for (int i = 0; i < pathChecks; i++) {
+            FishingSpot spot = pool.get(i);
+            if (isStandingOnDockSpot(civ, spot) || canPathfindToSpot(civ, spot)) {
+                return spot;
+            }
+        }
+        return pool.get(0);
+    }
+
+    private static boolean canPathfindToSpot(CivilianEntity civ, FishingSpot spot) {
+        Path path = civ.getNavigation().createPath(spot.standPos(), 0);
+        return path != null && path.canReach();
+    }
+
+    /** True if {@code civ} is physically standing on top of {@code spot}'s {@code DOCK} block. */
+    public static boolean isStandingOnDockSpot(CivilianEntity civ, FishingSpot spot) {
+        double dx = civ.getX() - (spot.dockPos().getX() + 0.5);
+        double dz = civ.getZ() - (spot.dockPos().getZ() + 0.5);
+        double dy = Math.abs(civ.getY() - spot.standY());
+        return (dx * dx + dz * dz) <= 0.45 * 0.45 && dy <= 0.65;
     }
 
     // ---- Shared Fisher Inventory & Storage Helpers ----

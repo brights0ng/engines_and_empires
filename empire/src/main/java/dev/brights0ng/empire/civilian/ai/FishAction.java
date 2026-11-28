@@ -17,6 +17,7 @@ import dev.brights0ng.empire.rules.FisherUtility;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
@@ -38,7 +39,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class FishAction implements CivilianAction {
 
-    private static final int AIM_TICKS = 4;
+    private static final int AIM_TICKS = 10;
     private static final int MAX_FLYING_WAIT_TICKS = 100;
     private static final int MAX_COLLECT_TICKS = 28;
     private static final double COLLECT_CLOSE_DIST_SQ = 2.0 * 2.0;
@@ -178,7 +179,7 @@ public final class FishAction implements CivilianAction {
     }
 
     private Status tickAiming(ServerLevel level, CivilianEntity civ) {
-        civ.getLookControl().setLookAt(targetWaterSurface.x, targetWaterSurface.y, targetWaterSurface.z, 30.0F, 30.0F);
+        faceToward(civ, targetWaterSurface.x, targetWaterSurface.y, targetWaterSurface.z);
         phaseTicks++;
         if (phaseTicks < AIM_TICKS) {
             return Status.RUNNING;
@@ -217,7 +218,7 @@ public final class FishAction implements CivilianAction {
             return Status.FAILED;
         }
         phaseTicks++;
-        civ.getLookControl().setLookAt(hook.getX(), hook.getY() + 0.1, hook.getZ(), 20.0F, 20.0F);
+        faceToward(civ, hook.getX(), hook.getY() + 0.1, hook.getZ());
 
         if (!hook.isBobbing() && phaseTicks >= MAX_FLYING_WAIT_TICKS) {
             hook.discard();
@@ -332,5 +333,18 @@ public final class FishAction implements CivilianAction {
             }
         }
         return anyStillFlying ? Status.RUNNING : Status.SUCCEEDED;
+    }
+
+    /** Turns head and body smoothly out towards the water target / bobber while standing still to fish. */
+    private static void faceToward(CivilianEntity civ, double tx, double ty, double tz) {
+        civ.getLookControl().setLookAt(tx, ty, tz, 30.0F, 30.0F);
+        double dx = tx - civ.getX();
+        double dz = tz - civ.getZ();
+        if (dx * dx + dz * dz > 1e-4) {
+            float targetYaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
+            float nextYaw = Mth.approachDegrees(civ.yBodyRot, targetYaw, 20.0F);
+            civ.setYRot(nextYaw);
+            civ.setYBodyRot(nextYaw);
+        }
     }
 }

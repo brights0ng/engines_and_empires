@@ -53,7 +53,7 @@ public class CivilianFishingHookRenderer extends EntityRenderer<CivilianFishingH
         vertex(bobberConsumer, bobberPose, packedLight, 0.0F, 1, 0, 0);
         poseStack.popPose();
 
-        Vec3 handPos = getCivilianHandPos(civ, partialTicks);
+        Vec3 handPos = getCivilianRodTipPos(civ, partialTicks);
         Vec3 bobberPos = entity.getPosition(partialTicks).add(0.0, 0.25, 0.0);
         float dx = (float) (handPos.x - bobberPos.x);
         float dy = (float) (handPos.y - bobberPos.y);
@@ -69,7 +69,10 @@ public class CivilianFishingHookRenderer extends EntityRenderer<CivilianFishingH
         super.render(entity, entityYaw, partialTicks, poseStack, buffer, packedLight);
     }
 
-    private static Vec3 getCivilianHandPos(CivilianEntity civ, float partialTick) {
+    private Vec3 getCivilianRodTipPos(CivilianEntity civ, float partialTick) {
+        if (this.entityRenderDispatcher.getRenderer(civ) instanceof CivilianRenderer civilianRenderer) {
+            return civilianRenderer.computeFishingRodTipWorldPos(civ, partialTick);
+        }
         int armSign = civ.getMainArm() == HumanoidArm.RIGHT ? 1 : -1;
         ItemStack main = civ.getMainHandItem();
         if (!main.canPerformAction(ItemAbilities.FISHING_ROD_CAST)) {

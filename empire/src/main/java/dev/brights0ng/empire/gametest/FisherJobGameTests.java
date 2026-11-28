@@ -14,6 +14,7 @@ import dev.brights0ng.empire.civilian.CivilianSpawning;
 import dev.brights0ng.empire.civilian.ai.AiContext;
 import dev.brights0ng.empire.civilian.ai.ChaseEscapedFishAction;
 import dev.brights0ng.empire.civilian.ai.CivilianAction;
+import dev.brights0ng.empire.civilian.ai.FishWorkScanner;
 import dev.brights0ng.empire.civilian.ai.FishingItems;
 import dev.brights0ng.empire.data.EmpireRecord;
 import dev.brights0ng.empire.data.EmpireSavedData;
@@ -26,6 +27,7 @@ import dev.brights0ng.empire.rules.CivilianSkill;
 import dev.brights0ng.empire.rules.CivilianTraits;
 import dev.brights0ng.empire.rules.Occupation;
 import dev.brights0ng.empire.rules.RegionOrigin;
+import dev.brights0ng.empire.rules.RoomLabel;
 import dev.brights0ng.empire.rules.ScheduleClock;
 import dev.brights0ng.paradynelib.gametest.GameTestStructures;
 import net.minecraft.core.BlockPos;
@@ -181,13 +183,25 @@ public final class FisherJobGameTests {
         fisher.aiController().forceRebuildSchedule(level);
 
         boolean[] sawCast = {false};
+        boolean[] stoodOnDock = {false};
+        boolean[] facedOutTowardWaters = {false};
         boolean[] triggeredBite = {false};
 
-        for (int t = 40; t <= 180; t += 10) {
+        for (int t = 40; t <= 190; t += 10) {
             helper.runAtTickTime(t, () -> {
                 CivilianFishingHook hook = fisher.activeFishingHook();
                 if (hook != null && hook.isAlive()) {
                     sawCast[0] = true;
+                    BlockPos underFeet = BlockPos.containing(fisher.getX(), fisher.getY() - 0.1, fisher.getZ());
+                    if (fishery.hasRoomLabel(underFeet, RoomLabel.DOCK)) {
+                        stoodOnDock[0] = true;
+                    }
+                    // Waters lie to the east (+X) of the dock; facing vector X component must point east (> 0.6).
+                    double bodyYawRad = Math.toRadians(fisher.yBodyRot);
+                    double lookX = -Math.sin(bodyYawRad);
+                    if (lookX > 0.6) {
+                        facedOutTowardWaters[0] = true;
+                    }
                     if (!triggeredBite[0] && hook.isBobbing()) {
                         hook.triggerBiteForTest();
                         triggeredBite[0] = true;
@@ -196,9 +210,27 @@ public final class FisherJobGameTests {
             });
         }
 
+        // Also verify chooseRandomSpot picks randomly across reachable standable DOCK blocks.
+        AiContext scanCtx = AiContext.of(level, fisher, data, empire);
+        FishWorkScanner spotScanner = new FishWorkScanner();
+        FishWorkScanner.FisherySnapshot snap = spotScanner.scan(scanCtx);
+        java.util.Set<BlockPos> pickedDocks = new java.util.HashSet<>();
+        for (int i = 0; i < 30; i++) {
+            FishWorkScanner.FishingSpot chosen = FishWorkScanner.chooseRandomSpot(fisher, snap, java.util.Set.of(), null);
+            helper.assertTrue(chosen != null && fishery.hasRoomLabel(chosen.dockPos(), RoomLabel.DOCK),
+                    "random spot must be a valid DOCK block");
+            pickedDocks.add(chosen.dockPos());
+        }
+        helper.assertTrue(pickedDocks.size() >= 2,
+                "random dock selection visits multiple reachable dock tiles, picked=" + pickedDocks.size());
+
         helper.runAtTickTime(240, () -> {
             try {
                 helper.assertTrue(sawCast[0], "fisher fetched rod from barrel, walked to dock, and cast CivilianFishingHook");
+                helper.assertTrue(stoodOnDock[0],
+                        "fisher was physically standing ON a DOCK block while casting");
+                helper.assertTrue(facedOutTowardWaters[0],
+                        "fisher faced out towards the open WATERS (+X) while fishing");
                 helper.assertTrue(triggeredBite[0], "bobber landed in water and bobbed cleanly");
                 helper.assertTrue(fisher.skills().xp(CivilianSkill.ANGLING) > xpBefore,
                         "catching awarded Angling skill XP: before=" + xpBefore + " after=" + fisher.skills().xp(CivilianSkill.ANGLING));
