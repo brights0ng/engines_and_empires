@@ -12,7 +12,9 @@ public enum RoomLabel {
     SHED,
     FIELD,
     DOCK,
-    WATERS;
+    WATERS,
+    KITCHEN,
+    CELLAR;
 
     private final String id = name().toLowerCase(Locale.ROOT);
 

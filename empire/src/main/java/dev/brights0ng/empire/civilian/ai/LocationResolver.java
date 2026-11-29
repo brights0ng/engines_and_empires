@@ -80,12 +80,16 @@ public final class LocationResolver {
                 RegionRecord workplace = resolveValidWorkplace(ctx, work, expected);
                 return workplace != null ? resolveFarmSeedShedStandSpot(ctx, workplace) : null;
             }
+            if (expected == RegionType.COOKHOUSE) {
+                RegionRecord workplace = resolveValidWorkplace(ctx, work, expected);
+                return workplace != null ? resolveCookhouseStandSpot(ctx, workplace) : null;
+            }
             return null;
         }
         return work.anchor();
     }
 
-    /** Returns the seed block of the worker's assigned workplace seed shed (look target), or {@code null} if invalid. */
+    /** Returns the seed block of the worker's assigned workplace seed shed/kitchen (look target), or {@code null} if invalid. */
     @Nullable
     public BlockPos resolveWorkShedFocus(AiContext ctx) {
         WorkAssignment work = ctx.civilian().workAssignment();
@@ -93,6 +97,14 @@ public final class LocationResolver {
             return null;
         }
         RegionType expected = work.occupation().workplaceType();
+        if (expected == RegionType.COOKHOUSE) {
+            RegionRecord workplace = resolveValidWorkplace(ctx, work, expected);
+            if (workplace == null) {
+                return null;
+            }
+            RegionRecord.RoomRecord kitchen = resolvePrimaryKitchenRoom(workplace);
+            return kitchen != null ? BlockPos.of(kitchen.seed()) : BlockPos.of(workplace.seed());
+        }
         if (expected != RegionType.FARM && expected != RegionType.FISHERY) {
             return null;
         }
@@ -102,6 +114,63 @@ public final class LocationResolver {
         }
         RegionRecord.RoomRecord shed = resolveSeedShedRoom(workplace);
         return shed != null ? BlockPos.of(shed.seed()) : null;
+    }
+
+    /** Returns the primary valid {@code KITCHEN} room of {@code cookhouse}, or {@code null} if none exists. */
+    @Nullable
+    public static RegionRecord.RoomRecord resolvePrimaryKitchenRoom(RegionRecord cookhouse) {
+        RegionRecord.RoomRecord seedRoom = cookhouse.roomAt(cookhouse.seed());
+        if (seedRoom != null && seedRoom.isKitchen() && seedRoom.isValid()) {
+            return seedRoom;
+        }
+        for (RegionRecord.RoomRecord room : cookhouse.rooms()) {
+            if (room.isKitchen() && room.isValid()) {
+                return room;
+            }
+        }
+        return null;
+    }
+
+    /** Finds a deterministic standable floor spot inside a valid {@code KITCHEN} room closest to its seed block. */
+    @Nullable
+    public static BlockPos resolveCookhouseStandSpot(AiContext ctx, RegionRecord cookhouse) {
+        RegionRecord.RoomRecord kitchen = resolvePrimaryKitchenRoom(cookhouse);
+        if (kitchen == null) {
+            return null;
+        }
+        ServerLevel level = ctx.level();
+        EmpireRecord empire = ctx.empire();
+        BlockPos seedPos = BlockPos.of(kitchen.seed());
+        if (!level.hasChunkAt(seedPos)) {
+            return seedPos;
+        }
+        BlockPos best = null;
+        double bestDistSq = Double.MAX_VALUE;
+        BlockPos.MutableBlockPos cand = new BlockPos.MutableBlockPos();
+        LongIterator it = kitchen.blocks().iterator();
+        while (it.hasNext()) {
+            long key = it.nextLong();
+            cand.set(BlockKeys.getX(key), BlockKeys.getY(key), BlockKeys.getZ(key));
+            if (level.hasChunkAt(cand) && CivilianBeds.isStandable(level, cand)) {
+                double d2 = cand.distSqr(seedPos);
+                if (best == null || d2 < bestDistSq || (d2 == bestDistSq && cand.asLong() < best.asLong())) {
+                    best = cand.immutable();
+                    bestDistSq = d2;
+                }
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        // Fallback for a tiny 1-block roofed stall: stand adjacent to the kitchen seed block on staked land.
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            BlockPos side = seedPos.relative(dir);
+            if ((empire == null || empire.state().staked().contains(ChunkKeys.pack(side.getX() >> 4, side.getZ() >> 4)))
+                    && level.hasChunkAt(side) && CivilianBeds.isStandable(level, side)) {
+                return side.immutable();
+            }
+        }
+        return null;
     }
 
     /** Returns the seed block of the farmer's assigned farm's seed shed (look target), or {@code null} if invalid. */

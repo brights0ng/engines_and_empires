@@ -34,6 +34,10 @@ public final class RegionRules {
     public static final int FISHERY_WATERS_FULL_RATE_BLOCKS = 100;
     /** PROVISIONAL: maximum assigned fishers per {@code FISHERY} region (Bright, 2026-11-27). */
     public static final int FISHERY_MAX_WORKERS = 1;
+    /** Safety flood-fill cap per {@code COOKHOUSE} room (no minimum volume or height requirement; Bright, 2026-11-28). */
+    public static final int COOKHOUSE_ROOM_MAX_BLOCKS = 500;
+    /** PROVISIONAL: maximum assigned chefs per {@code COOKHOUSE} region (Bright, 2026-11-28). */
+    public static final int COOKHOUSE_MAX_WORKERS = 1;
     /** Ticks an invalid {@link RegionOrigin#AUTO} region persists before automatic deletion (3 MC days, D7). */
     public static final long INVALID_AUTO_DELETE_TICKS = 72_000L;
 
@@ -45,6 +49,7 @@ public final class RegionRules {
         return switch (type) {
             case FARM -> FARM_MAX_WORKERS;
             case FISHERY -> FISHERY_MAX_WORKERS;
+            case COOKHOUSE -> COOKHOUSE_MAX_WORKERS;
             case HOME -> 0;
         };
     }

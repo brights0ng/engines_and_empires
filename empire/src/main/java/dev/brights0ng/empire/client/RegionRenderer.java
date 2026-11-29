@@ -173,6 +173,38 @@ public final class RegionRenderer {
                         built.add(invMesh);
                     }
                 }
+            } else if (snap.type() == RegionType.COOKHOUSE && snap.valid()) {
+                if (snap.blocks().length > 0) {
+                    int kitchenStyle = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.KITCHEN, true, selected);
+                    VeilMesh kitchenMesh = RegionGeometry.build(snap.blocks(), kitchenStyle, snap.originX(), snap.originZ());
+                    if (kitchenMesh.quadCount() > 0) {
+                        built.add(kitchenMesh);
+                    }
+                }
+                if (snap.secondaryBlocks().length > 0) {
+                    int cellarStyle = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.CELLAR, true, selected);
+                    VeilMesh cellarMesh = RegionGeometry.build(
+                            snap.secondaryBlocks(), cellarStyle, snap.originX(), snap.originZ());
+                    if (cellarMesh.quadCount() > 0) {
+                        built.add(cellarMesh);
+                    }
+                }
+                if (snap.tertiaryBlocks().length > 0) {
+                    int otherStyle = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.INDOOR, true, selected);
+                    VeilMesh otherMesh = RegionGeometry.build(
+                            snap.tertiaryBlocks(), otherStyle, snap.originX(), snap.originZ());
+                    if (otherMesh.quadCount() > 0) {
+                        built.add(otherMesh);
+                    }
+                }
+                if (snap.invalidRoomBlocks().length > 0) {
+                    int invalidStyle = selected ? RegionGeometry.STYLE_INVALID_SELECTED : RegionGeometry.STYLE_INVALID;
+                    VeilMesh invMesh = RegionGeometry.build(
+                            snap.invalidRoomBlocks(), invalidStyle, snap.originX(), snap.originZ());
+                    if (invMesh.quadCount() > 0) {
+                        built.add(invMesh);
+                    }
+                }
             } else if (snap.blocks().length > 0) {
                 int style = RegionGeometry.styleFor(snap.type(), null, snap.valid(), selected);
                 VeilMesh mesh = RegionGeometry.build(snap.blocks(), style, snap.originX(), snap.originZ());
@@ -270,6 +302,36 @@ public final class RegionRenderer {
                 set(out, 130, 235, 255, 110, 225, 255);
                 return;
             }
+            case RegionGeometry.STYLE_COOKHOUSE_KITCHEN -> {
+                // Cookhouse KITCHEN: warm hearth terracotta-orange
+                set(out, 235, 130, 60, 225, 120, 55);
+                return;
+            }
+            case RegionGeometry.STYLE_COOKHOUSE_KITCHEN_SELECTED -> {
+                // Selected Cookhouse KITCHEN: bright ember apricot
+                set(out, 255, 185, 115, 250, 165, 95);
+                return;
+            }
+            case RegionGeometry.STYLE_COOKHOUSE_CELLAR -> {
+                // Cookhouse CELLAR: cool cellar frost-indigo
+                set(out, 125, 145, 235, 115, 135, 225);
+                return;
+            }
+            case RegionGeometry.STYLE_COOKHOUSE_CELLAR_SELECTED -> {
+                // Selected Cookhouse CELLAR: bright periwinkle frost
+                set(out, 185, 200, 255, 165, 185, 255);
+                return;
+            }
+            case RegionGeometry.STYLE_COOKHOUSE_OTHER -> {
+                // Cookhouse simple room: warm parchment sandstone
+                set(out, 215, 195, 140, 205, 185, 130);
+                return;
+            }
+            case RegionGeometry.STYLE_COOKHOUSE_OTHER_SELECTED -> {
+                // Selected Cookhouse simple room: bright ivory sandstone
+                set(out, 250, 235, 185, 240, 225, 175);
+                return;
+            }
             default -> {
             }
         }
@@ -282,6 +344,7 @@ public final class RegionRenderer {
             case HOME -> set(out, 90, 175, 255, 110, 190, 255);
             case FARM -> set(out, 85, 200, 95, 95, 210, 105);
             case FISHERY -> set(out, 55, 185, 235, 65, 195, 245);
+            case COOKHOUSE -> set(out, 235, 130, 60, 225, 120, 55);
         }
     }
 

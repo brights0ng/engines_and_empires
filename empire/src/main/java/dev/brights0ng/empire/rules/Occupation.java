@@ -13,7 +13,8 @@ import javax.annotation.Nullable;
 public enum Occupation {
     UNEMPLOYED("unemployed", null, false, 0),
     FARMER("farmer", RegionType.FARM, false, CivilianSchedule.DEFAULT_WORK_ASK_TICKS),
-    FISHER("fisher", RegionType.FISHERY, false, CivilianSchedule.DEFAULT_WORK_ASK_TICKS);
+    FISHER("fisher", RegionType.FISHERY, false, CivilianSchedule.DEFAULT_WORK_ASK_TICKS),
+    CHEF("chef", RegionType.COOKHOUSE, true, CivilianSchedule.DEFAULT_WORK_ASK_TICKS);
 
     private final String id;
     @Nullable

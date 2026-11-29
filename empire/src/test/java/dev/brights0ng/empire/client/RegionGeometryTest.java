@@ -197,13 +197,20 @@ class RegionGeometryTest {
         int fDockSel = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.DOCK, true, true);
         int fWaters = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.WATERS, true, false);
         int fWatersSel = RegionGeometry.styleFor(RegionType.FISHERY, RoomLabel.WATERS, true, true);
+        int cKitchen = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.KITCHEN, true, false);
+        int cKitchenSel = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.KITCHEN, true, true);
+        int cCellar = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.CELLAR, true, false);
+        int cCellarSel = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.CELLAR, true, true);
+        int cOther = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.INDOOR, true, false);
+        int cOtherSel = RegionGeometry.styleFor(RegionType.COOKHOUSE, RoomLabel.INDOOR, true, true);
         int homeSel = RegionGeometry.styleFor(RegionType.HOME, null, true, true);
         int invSel = RegionGeometry.styleFor(RegionType.FARM, RoomLabel.SHED, false, true);
         Set<Integer> distinct = Set.of(
                 RegionGeometry.STYLE_INVALID, RegionGeometry.STYLE_SEPARATOR,
                 shed, shedSel, field, fieldSel,
                 fShed, fShedSel, fDock, fDockSel, fWaters, fWatersSel,
+                cKitchen, cKitchenSel, cCellar, cCellarSel, cOther, cOtherSel,
                 homeSel, invSel);
-        assertEquals(14, distinct.size());
+        assertEquals(20, distinct.size());
     }
 }

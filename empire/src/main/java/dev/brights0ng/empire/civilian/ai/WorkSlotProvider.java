@@ -45,6 +45,20 @@ public interface WorkSlotProvider {
                             new FisherStandByShedTask(locations)
                     );
                 }
+                case CHEF -> {
+                    ChefWorkScanner scanner = new ChefWorkScanner();
+                    yield List.of(
+                            new ChefEndShiftStoreTask(scanner),
+                            new ChefCollectOutputTask(scanner),
+                            new ChefStoreFoodTask(scanner),
+                            new ChefStockCoolersTask(scanner),
+                            new ChefStockFuelTask(scanner),
+                            new ChefCookStationTask(scanner),
+                            new ChefCraftFoodTask(scanner),
+                            new ChefPickupDropsTask(scanner),
+                            new ChefStandByCookhouseTask(scanner, locations)
+                    );
+                }
                 case UNEMPLOYED -> List.of();
             };
         }

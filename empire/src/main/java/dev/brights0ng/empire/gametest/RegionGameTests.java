@@ -696,21 +696,21 @@ public final class RegionGameTests {
 
         helper.runAtTickTime(5, () -> {
             try {
-                // Case A: exterior door directly under open sky -> doorUpper is sky-exposed (BOUNDARY), doorLower is
-                // sheltered by motion-blocking doorUpper -> 51 blocks, VALID (not invalidated by EXPOSED_TO_SKY).
+                // Case A: exterior door directly under open sky -> single-room flood fill stops at door separator,
+                // leaving exact 50 interior blocks, VALID (not invalidated by EXPOSED_TO_SKY).
                 HomeRegionScanner.ScanResult underSky = HomeRegionScanner.scan(level, data, empire, bedHead, RegionOrigin.AUTO);
                 helper.assertTrue(underSky.succeeded(),
                         "HOME with exterior door under open sky is valid: " + underSky.failure());
-                helper.assertTrue(underSky.region().blockCount() == 51,
-                        "sky-exposed upper door treated as boundary (51 blocks), got " + underSky.region().blockCount());
-                helper.assertFalse(underSky.region().containsBlock(doorUpper), "sky-exposed upper door excluded");
+                helper.assertTrue(underSky.region().blockCount() == 50,
+                        "exterior door treated as separator boundary (50 blocks), got " + underSky.region().blockCount());
+                helper.assertFalse(underSky.region().containsBlock(doorUpper), "exterior upper door excluded");
 
-                // Case B: exterior door under a lintel -> door included (52 blocks), open sky outside treated as BOUNDARY.
+                // Case B: exterior door under a lintel -> single-room fill still stops at door (50 blocks), VALID.
                 level.setBlock(doorLintel, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
                 HomeRegionScanner.ScanResult underLintel = HomeRegionScanner.scan(level, data, empire, bedHead, RegionOrigin.AUTO);
                 helper.assertTrue(underLintel.succeeded(), "HOME with exterior door under lintel is valid: " + underLintel.failure());
-                helper.assertTrue(underLintel.region().blockCount() == 52,
-                        "linteled exterior door included while outside sky is boundary (52 blocks), got " + underLintel.region().blockCount());
+                helper.assertTrue(underLintel.region().blockCount() == 50,
+                        "linteled exterior door separates room cleanly (50 blocks), got " + underLintel.region().blockCount());
             } finally {
                 disband(helper, empire);
                 clearBlocks(level, placed);
@@ -850,11 +850,18 @@ public final class RegionGameTests {
 
         helper.runAtTickTime(4, () -> {
             try {
-                // Scan HOME from bed1: roomA (50 indoor) + door (2 separators) + porch (30 outdoor) = 82 total blocks.
-                // Effective volume must be 50 (cap 1), NOT 82 (cap 2), and dark porch must NOT fail TOO_DARK.
+                // Single-room initial scan from bed1: generates ONLY roomA (50 indoor blocks, 1 room; stops at door).
                 HomeRegionScanner.ScanResult scan = HomeRegionScanner.scan(level, data, empire, bed1, RegionOrigin.AUTO);
-                helper.assertTrue(scan.succeeded(), "HOME with dark covered porch is valid: " + scan.failure());
+                helper.assertTrue(scan.succeeded(), "HOME next to dark covered porch is valid: " + scan.failure());
                 RegionRecord home = scan.region();
+                helper.assertTrue(home.blockCount() == 50 && home.rooms().size() == 1,
+                        "initial scan generates only seed roomA (50 blocks, 1 room), got " + home.blockCount() + " / " + home.rooms().size());
+                data.addRegion(home);
+
+                // Explicitly add the door-connected covered porch room -> 50 indoor + 2 door separators + 30 outdoor = 82.
+                HomeRegionScanner.AddRoomResult addPorch = HomeRegionScanner.addRoom(
+                        level, data, empire, home, roomA.offset(6, -1, 2), Direction.UP);
+                helper.assertTrue(addPorch.succeeded(), "adding door-connected covered porch succeeded: " + addPorch.failure());
                 helper.assertTrue(home.blockCount() == 82, "expected 82 total blocks, got " + home.blockCount());
                 helper.assertTrue(home.effectiveVolume() == 50, "expected 50 effective indoor blocks, got " + home.effectiveVolume());
                 helper.assertTrue(home.rooms().size() == 2, "expected 2 rooms, got " + home.rooms().size());
@@ -865,7 +872,6 @@ public final class RegionGameTests {
                 helper.assertTrue(home.isOutdoorBlock(porchBed), "porch bed is OUTDOOR");
                 helper.assertTrue(home.renderBlocks().length == 50, "only INDOOR room rendered (" + home.renderBlocks().length + ")");
                 helper.assertTrue(home.renderSeparators().length == 2, "2 separator blocks rendered");
-                data.addRegion(home);
 
                 // c1 claims bed1; c2 must NOT claim porchBed (outdoor + capacity 1).
                 BlockPos claimed1 = CivilianBeds.ensureOrClaimBed(level, empire, c1);
@@ -923,13 +929,21 @@ public final class RegionGameTests {
         helper.runAtTickTime(4, () -> {
             try {
                 BlockPos claimed1 = CivilianBeds.ensureOrClaimBed(level, empire, c1);
-                BlockPos claimed2 = CivilianBeds.ensureOrClaimBed(level, empire, c2);
                 helper.assertTrue(bedA.equals(claimed1), "c1 claimed bedA: " + claimed1);
-                helper.assertTrue(bedB.equals(claimed2), "c2 claimed bedB: " + claimed2);
 
                 RegionRecord home = data.regionAt(bedA);
-                helper.assertTrue(home != null && home.effectiveVolume() == 100 && home.rooms().size() == 2,
+                helper.assertTrue(home != null && home.effectiveVolume() == 50 && home.rooms().size() == 1,
+                        "initial HOME created with single roomA (50 blocks)");
+
+                // Player adds roomB beyond the door separator to the HOME -> 100 effective blocks, 2 rooms (cap 3).
+                HomeRegionScanner.AddRoomResult addB = HomeRegionScanner.addRoom(
+                        level, data, empire, home, roomB.offset(1, -1, 1), Direction.UP);
+                helper.assertTrue(addB.succeeded(), "added roomB beyond door: " + addB.failure());
+                helper.assertTrue(home.effectiveVolume() == 100 && home.rooms().size() == 2,
                         "two-room HOME has 100 effective indoor blocks and 2 rooms");
+
+                BlockPos claimed2 = CivilianBeds.ensureOrClaimBed(level, empire, c2);
+                helper.assertTrue(bedB.equals(claimed2), "c2 claimed bedB: " + claimed2);
 
                 // Break a hole in roomB's exterior east wall (exposing roomB to sky-exposed air outside) ->
                 // roomB becomes OUTDOOR, while roomA stays INDOOR (50 effective blocks, cap 1).

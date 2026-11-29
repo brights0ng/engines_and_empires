@@ -299,13 +299,22 @@ public final class LedgerGameTests {
 
         helper.runAtTickTime(4, () -> {
             try {
-                // Create & select 2-room HOME via bedA.
-                helper.assertTrue(rightClick(founder, bedA).isCanceled(), "create 2-room HOME");
+                // Create & select single-room HOME via bedA (Bright 2026-11-28: only seed room generated initially).
+                helper.assertTrue(rightClick(founder, bedA).isCanceled(), "create 1-room HOME");
                 RegionRecord home = data.regionAt(bedA);
-                helper.assertTrue(home != null && home.valid() && home.rooms().size() == 2,
-                        "2-room HOME created and valid");
+                helper.assertTrue(home != null && home.valid() && home.rooms().size() == 1,
+                        "1-room HOME created initially (does not cross door), got " + (home != null ? home.rooms().size() : -1));
+                helper.assertFalse(home.containsBlock(bedB), "roomB not auto-included across door");
                 helper.assertTrue(home.id().equals(LedgerSelection.selectedRegionId(founder.getUUID())),
                         "HOME selected");
+
+                // Right-click floor inside roomB beyond the door while HOME is selected -> adds roomB!
+                helper.assertTrue(rightClick(founder, roomB.offset(1, -1, 1)).isCanceled(),
+                        "click floor of roomB beyond door canceled to add room");
+                helper.assertTrue(home.valid() && home.rooms().size() == 2 && home.containsBlock(bedB),
+                        "roomB added beyond door separator (2 rooms total)");
+                helper.assertTrue(home.isSeparator(doorLower) && home.isSeparator(doorUpper),
+                        "connecting door tracked as separator");
 
                 // Shift-right-click floor inside roomB (face UP into roomB's air) -> removes roomB, keeps roomA!
                 founder.setShiftKeyDown(true);
@@ -316,10 +325,10 @@ public final class LedgerGameTests {
                 helper.assertFalse(home.containsBlock(bedB), "roomB excluded from HOME");
                 helper.assertTrue(home.containsBlock(bedA), "roomA kept in HOME");
 
-                // Rescanning roomA must NOT re-absorb roomB through the severed door!
+                // Rescanning roomA must NOT re-absorb roomB through the door!
                 RegionManager.updateRegion(level, data, home, level.getGameTime() + 25L);
                 helper.assertTrue(home.rooms().size() == 1 && !home.containsBlock(bedB),
-                        "auto-reshape does not re-absorb manually removed roomB");
+                        "auto-reshape does not re-absorb roomB across door");
 
                 // Break bedA so HOME becomes INVALID(NO_BED), unselect, then click roomA's floor -> selects invalid HOME!
                 founder.setShiftKeyDown(false);

@@ -1,4 +1,4 @@
-// Written by Gemini; loot condition type, creative tab, bonfire solidity and the civilian entity added by Claude; Administrative Ledger and civilian inventory menu added by Gemini.
+// Written by Gemini; loot condition type, creative tab, bonfire solidity and the civilian entity added by Claude; Administrative Ledger, civilian inventory menu, and Charred Scrap added by Gemini.
 package dev.brights0ng.empire;
 
 import dev.brights0ng.empire.bonfire.BonfireBlock;
@@ -8,6 +8,7 @@ import dev.brights0ng.empire.bonfire.BonfirePartBlock;
 import dev.brights0ng.empire.civilian.CivilianEntity;
 import dev.brights0ng.empire.civilian.CivilianFishingHook;
 import dev.brights0ng.empire.civilian.CivilianInventoryMenu;
+import dev.brights0ng.empire.cook.CharredScrapItem;
 import dev.brights0ng.empire.ledger.AdministrativeLedgerItem;
 import dev.brights0ng.empire.loot.CorrectToolForDrops;
 import dev.brights0ng.empire.talc.BlessedTalcItem;
@@ -121,6 +122,10 @@ public final class EmpireContent {
             "administrative_ledger",
             () -> new AdministrativeLedgerItem(new Item.Properties().stacksTo(1)));
 
+    public static final DeferredItem<CharredScrapItem> CHARRED_SCRAP = ITEMS.register(
+            "charred_scrap",
+            () -> new CharredScrapItem(new Item.Properties()));
+
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<BonfireBlockEntity>> BONFIRE_BE =
             BLOCK_ENTITY_TYPES.register("bonfire",
                     () -> BlockEntityType.Builder.of(BonfireBlockEntity::new, BONFIRE.get()).build(null));
@@ -165,6 +170,7 @@ public final class EmpireContent {
                         output.accept(BLESSED_TALC.get());
                         output.accept(TARNISHED_TALC.get());
                         output.accept(ADMINISTRATIVE_LEDGER.get());
+                        output.accept(CHARRED_SCRAP.get());
                     })
                     .build());
 

@@ -84,6 +84,16 @@ class RegionRulesTest {
         assertEquals(RoomLabel.WATERS, RoomLabel.byId("waters"));
         assertEquals(RegionInvalidReason.NO_WATERS, RegionInvalidReason.byId("no_waters"));
         assertEquals(RegionInvalidReason.WATERS_COVERED, RegionInvalidReason.byId("waters_covered"));
+
+        assertEquals(500, RegionRules.COOKHOUSE_ROOM_MAX_BLOCKS);
+        assertEquals(1, RegionRules.COOKHOUSE_MAX_WORKERS);
+        assertEquals(RegionType.COOKHOUSE, RegionType.byId("cookhouse"));
+        assertEquals(RoomLabel.KITCHEN, RoomLabel.byId("kitchen"));
+        assertEquals(RoomLabel.CELLAR, RoomLabel.byId("cellar"));
+        assertEquals(RegionInvalidReason.NO_KITCHEN, RegionInvalidReason.byId("no_kitchen"));
+        assertEquals(RegionInvalidReason.MIXED_KITCHEN_CELLAR, RegionInvalidReason.byId("mixed_kitchen_cellar"));
+        assertEquals(RegionInvalidReason.CELLAR_OUTDOOR, RegionInvalidReason.byId("cellar_outdoor"));
+        assertEquals(RegionInvalidReason.NOT_CONNECTED, RegionInvalidReason.byId("not_connected"));
     }
 
     @Test

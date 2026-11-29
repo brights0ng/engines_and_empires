@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "#empire:region_cookhouse_create",
+    "minecraft:furnace"
+  ]
+}

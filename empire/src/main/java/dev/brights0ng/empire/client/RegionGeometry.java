@@ -49,6 +49,18 @@ public final class RegionGeometry {
     public static final int STYLE_FISHERY_WATERS = -12;
     /** Style id used for a currently selected {@link RegionType#FISHERY} {@link RoomLabel#WATERS} room. */
     public static final int STYLE_FISHERY_WATERS_SELECTED = -13;
+    /** Style id used for an unselected {@link RegionType#COOKHOUSE} {@link RoomLabel#KITCHEN} room. */
+    public static final int STYLE_COOKHOUSE_KITCHEN = -14;
+    /** Style id used for a currently selected {@link RegionType#COOKHOUSE} {@link RoomLabel#KITCHEN} room. */
+    public static final int STYLE_COOKHOUSE_KITCHEN_SELECTED = -15;
+    /** Style id used for an unselected {@link RegionType#COOKHOUSE} {@link RoomLabel#CELLAR} room. */
+    public static final int STYLE_COOKHOUSE_CELLAR = -16;
+    /** Style id used for a currently selected {@link RegionType#COOKHOUSE} {@link RoomLabel#CELLAR} room. */
+    public static final int STYLE_COOKHOUSE_CELLAR_SELECTED = -17;
+    /** Style id used for an unselected {@link RegionType#COOKHOUSE} simple room (neither kitchen nor cellar). */
+    public static final int STYLE_COOKHOUSE_OTHER = -18;
+    /** Style id used for a currently selected {@link RegionType#COOKHOUSE} simple room. */
+    public static final int STYLE_COOKHOUSE_OTHER_SELECTED = -19;
 
     private static final double[] CUTS = {0.0, VeilMesh.HALF_W, 1.0 - VeilMesh.HALF_W, 1.0};
 
@@ -87,6 +99,15 @@ public final class RegionGeometry {
                     yield selected ? STYLE_FISHERY_WATERS_SELECTED : STYLE_FISHERY_WATERS;
                 }
                 yield selected ? STYLE_FISHERY_WATERS_SELECTED : styleFor(RegionType.FISHERY, true);
+            }
+            case COOKHOUSE -> {
+                if (label == RoomLabel.KITCHEN) {
+                    yield selected ? STYLE_COOKHOUSE_KITCHEN_SELECTED : STYLE_COOKHOUSE_KITCHEN;
+                }
+                if (label == RoomLabel.CELLAR) {
+                    yield selected ? STYLE_COOKHOUSE_CELLAR_SELECTED : STYLE_COOKHOUSE_CELLAR;
+                }
+                yield selected ? STYLE_COOKHOUSE_OTHER_SELECTED : STYLE_COOKHOUSE_OTHER;
             }
         };
     }

@@ -157,6 +157,11 @@ public final class RegionNetwork {
                 secondary = region.renderBlocksForLabel(RoomLabel.DOCK, true);
                 tertiary = region.renderBlocksForLabel(RoomLabel.WATERS, true);
                 invalidRooms = region.renderInvalidRoomBlocks();
+            } else if (region.type() == RegionType.COOKHOUSE && region.valid()) {
+                primary = region.renderBlocksForLabel(RoomLabel.KITCHEN, true);
+                secondary = region.renderBlocksForLabel(RoomLabel.CELLAR, true);
+                tertiary = renderCookhouseOtherBlocks(region);
+                invalidRooms = region.renderInvalidRoomBlocks();
             } else {
                 primary = region.renderBlocks();
                 secondary = EMPTY_LONGS;
@@ -182,6 +187,30 @@ public final class RegionNetwork {
             }
         }
         return new RegionPayloads.Sync(out, Optional.ofNullable(selectedId));
+    }
+
+    /** Blocks belonging to valid {@code COOKHOUSE} simple rooms (neither {@code KITCHEN} nor {@code CELLAR}). */
+    private static long[] renderCookhouseOtherBlocks(RegionRecord region) {
+        int count = 0;
+        for (RegionRecord.RoomRecord room : region.rooms()) {
+            if (room.isValid() && !room.isKitchen() && !room.isCellar()) {
+                count += room.blockCount();
+            }
+        }
+        if (count == 0) {
+            return EMPTY_LONGS;
+        }
+        long[] out = new long[count];
+        int pos = 0;
+        for (RegionRecord.RoomRecord room : region.rooms()) {
+            if (room.isValid() && !room.isKitchen() && !room.isCellar()) {
+                var it = room.blocks().iterator();
+                while (it.hasNext()) {
+                    out[pos++] = it.nextLong();
+                }
+            }
+        }
+        return out;
     }
 
     /** Whether {@code player} has a client listening for sync payloads: game tests' mock players have no network channel. */

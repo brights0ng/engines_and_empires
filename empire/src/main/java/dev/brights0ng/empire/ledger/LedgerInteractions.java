@@ -12,6 +12,7 @@ import dev.brights0ng.empire.civilian.ai.FarmCrops;
 import dev.brights0ng.empire.data.EmpireRecord;
 import dev.brights0ng.empire.data.EmpireSavedData;
 import dev.brights0ng.empire.data.RegionRecord;
+import dev.brights0ng.empire.region.CookhouseRegionScanner;
 import dev.brights0ng.empire.region.FarmRegionScanner;
 import dev.brights0ng.empire.region.FisheryRegionScanner;
 import dev.brights0ng.empire.region.HomeRegionScanner;
@@ -241,12 +242,13 @@ public final class LedgerInteractions {
         boolean isBed = state.is(BlockTags.BEDS);
         boolean isComposter = FarmRegionScanner.isComposter(state);
         boolean isBarrel = FisheryRegionScanner.isBarrel(state);
-        boolean isHomeBlock = isBed || isComposter || isBarrel;
+        boolean isCookhouseCreate = CookhouseRegionScanner.isCreateBlock(state);
+        boolean isHomeBlock = isBed || isComposter || isBarrel || isCookhouseCreate;
         RoomLabel farmBlockLabel = FarmRegionScanner.labelForClickedBlock(state);
         RoomLabel fisheryBlockLabel = FisheryRegionScanner.labelForClickedBlock(level, clickedPos, state);
 
         if (level.isClientSide()) {
-            if (shouldCancelClientClick(clickedPos, event.getFace(), event.getEntity().isShiftKeyDown(),
+            if (shouldCancelClientClick(level, clickedPos, state, event.getFace(), event.getEntity().isShiftKeyDown(),
                     isHomeBlock, farmBlockLabel, fisheryBlockLabel)) {
                 event.setCanceled(true);
                 event.setCancellationResult(InteractionResult.SUCCESS);
@@ -277,28 +279,41 @@ public final class LedgerInteractions {
         BlockPos targetPos = isBed ? resolveBedHead(serverLevel, clickedPos, state) : clickedPos;
         RegionRecord existing = data.regionAt(targetPos);
 
-        // If a player just placed a composter/barrel next to an existing farm/fishery and clicked it before the 1-tick
-        // deferred auto-reshape ran, flush adjacent dirty regions so it attaches to and selects that region.
+        // Let players freely open/close doors, trapdoors, and fence gates that act as separators while holding the ledger.
+        if (selected != null && ((selected.type() == RegionType.HOME && HomeRegionScanner.isSeparator(state))
+                || (selected.type() == RegionType.COOKHOUSE && CookhouseRegionScanner.isSeparator(state)))) {
+            if (existing == null || existing.id().equals(selected.id())) {
+                return;
+            }
+        }
+
+        // If a player just placed a composter/barrel/cooking block next to an existing workplace and clicked it before
+        // the 1-tick deferred auto-reshape ran, flush adjacent dirty regions so it attaches to and selects that region.
         if (existing == null && isComposter) {
             flushAdjacentDirtyWorkplaces(serverLevel, data, empire, targetPos, RegionType.FARM);
             existing = data.regionAt(targetPos);
         } else if (existing == null && isBarrel && (selected == null || selected.type() != RegionType.FARM)) {
             flushAdjacentDirtyWorkplaces(serverLevel, data, empire, targetPos, RegionType.FISHERY);
             existing = data.regionAt(targetPos);
+        } else if (existing == null && isCookhouseCreate) {
+            flushAdjacentDirtyWorkplaces(serverLevel, data, empire, targetPos, RegionType.COOKHOUSE);
+            existing = data.regionAt(targetPos);
         }
 
-        // For air-interior regions (such as HOME), clicking the floor or inner wall hits the solid shell block outside
-        // region.blocks() while clickedPos.relative(face) is inside the room. Support that face-adjacent lookup when
-        // shift-removing a room from the selected region or selecting an invalidated region.
-        boolean addingRoomToSelected = (selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null)
+        // For air-interior regions (HOME and COOKHOUSE), clicking the floor or inner wall hits the solid shell block
+        // outside region.blocks() while clickedPos.relative(face) is inside the room. Support that face-adjacent lookup
+        // for selecting invalidated regions, checking status / shift-removing rooms of the selected region.
+        boolean addingWorkplaceBlockRoom = (selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null)
                 || (selected != null && selected.type() == RegionType.FISHERY && fisheryBlockLabel != null);
-        if (existing == null && !isHomeBlock && event.getFace() != null && !addingRoomToSelected) {
+        if (existing == null && !isHomeBlock && event.getFace() != null && !addingWorkplaceBlockRoom) {
             BlockPos facePos = clickedPos.relative(event.getFace());
             RegionRecord faceRegion = data.regionAt(facePos);
             if (faceRegion != null && faceRegion.empireId().equals(empire.id())) {
+                boolean insideSelectedIndoor = selected != null && faceRegion.id().equals(selected.id())
+                        && (selected.type() == RegionType.HOME || selected.type() == RegionType.COOKHOUSE);
                 boolean shiftRemovingSelected = player.isShiftKeyDown()
                         && selected != null && faceRegion.id().equals(selected.id());
-                if (shiftRemovingSelected || !faceRegion.valid()) {
+                if (insideSelectedIndoor || shiftRemovingSelected || !faceRegion.valid()) {
                     targetPos = facePos;
                     existing = faceRegion;
                 }
@@ -315,6 +330,8 @@ public final class LedgerInteractions {
                         handleRemoveFarmRoom(serverLevel, data, empire, player, selected, targetPos);
                     } else if (selected.type() == RegionType.FISHERY) {
                         handleRemoveFisheryRoom(serverLevel, data, empire, player, selected, targetPos);
+                    } else if (selected.type() == RegionType.COOKHOUSE) {
+                        handleRemoveCookhouseRoom(serverLevel, data, empire, player, selected, targetPos);
                     } else if (selected.type() == RegionType.HOME) {
                         handleRemoveHomeRoom(serverLevel, data, empire, player, selected, targetPos);
                     }
@@ -334,7 +351,7 @@ public final class LedgerInteractions {
             }
 
             // 1c. Clicked inside another region of the player's empire.
-            if (!existing.valid() || isHomeBlockFor(existing.type(), isBed, isComposter, isBarrel)) {
+            if (!existing.valid() || isHomeBlockFor(existing.type(), isBed, isComposter, isBarrel, isCookhouseCreate)) {
                 cancelServer(event);
                 handleSelectExistingRegion(serverLevel, data, player, existing, targetPos);
                 return;
@@ -350,6 +367,55 @@ public final class LedgerInteractions {
         }
 
         // Case 2: clicked block is NOT in any existing region.
+        // 2a0. Selected HOME -> clicking a block in an adjoining room beyond a door adds that room (Bright, 2026-11-28).
+        if (selected != null && selected.type() == RegionType.HOME && !player.isShiftKeyDown()
+                && !HomeRegionScanner.isSeparator(state)) {
+            BlockPos roomSeed = HomeRegionScanner.resolveRoomClickSeed(serverLevel, clickedPos, event.getFace());
+            if (roomSeed != null && data.regionAt(roomSeed) == null) {
+                HomeRegionScanner.AddRoomResult added = HomeRegionScanner.addRoom(
+                        serverLevel, data, empire, selected, clickedPos, event.getFace());
+                if (added.succeeded()) {
+                    cancelServer(event);
+                    RegionNetwork.pushToEmpire(serverLevel, empire.id());
+                    playPageTurn(serverLevel, clickedPos, 1.1F);
+                    player.displayClientMessage(Component.translatable(
+                            "message.empire.ledger.home.room_added",
+                            RegionRules.homeCapacity(selected.effectiveVolume()),
+                            indoorRoomCount(selected)), true);
+                    return;
+                }
+                if (!(added.failure() == RegionInvalidReason.NOT_CONNECTED && isHomeBlock)) {
+                    cancelServer(event);
+                    player.displayClientMessage(Component.translatable(
+                            "message.empire.ledger.home.room_failed", reasonComponent(added.failure())), true);
+                    return;
+                }
+            }
+        }
+
+        // 2a1. Selected COOKHOUSE -> clicking a block in an adjoining room beyond a separator adds that room.
+        if (selected != null && selected.type() == RegionType.COOKHOUSE && !player.isShiftKeyDown()
+                && !CookhouseRegionScanner.isSeparator(state)) {
+            BlockPos roomSeed = CookhouseRegionScanner.resolveRoomClickSeed(serverLevel, clickedPos, event.getFace());
+            if (roomSeed != null && data.regionAt(roomSeed) == null) {
+                CookhouseRegionScanner.AddRoomResult added = CookhouseRegionScanner.addRoom(
+                        serverLevel, data, empire, selected, clickedPos, event.getFace());
+                if (added.succeeded()) {
+                    cancelServer(event);
+                    RegionNetwork.pushToEmpire(serverLevel, empire.id());
+                    playPageTurn(serverLevel, clickedPos, 1.1F);
+                    reportCookhouseRoomAdded(player, added.room());
+                    return;
+                }
+                if (!(added.failure() == RegionInvalidReason.NOT_CONNECTED && isHomeBlock)) {
+                    cancelServer(event);
+                    player.displayClientMessage(Component.translatable(
+                            "message.empire.ledger.cookhouse.room_failed", reasonComponent(added.failure())), true);
+                    return;
+                }
+            }
+        }
+
         // 2a. Selected FARM + shed/field whitelisted block -> add or merge a room into the selected farm (takes
         // priority over Barrel -> Fishery creation; Bright, 2026-11-27).
         if (selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null) {
@@ -365,7 +431,7 @@ public final class LedgerInteractions {
             return;
         }
 
-        // 2b. Unclaimed bed -> scan and register a new AUTO HOME (and select it).
+        // 2b. Unclaimed bed -> scan and register a new single-room AUTO HOME (and select it).
         if (isBed) {
             cancelServer(event);
             handleCreateHome(serverLevel, data, empire, player, targetPos);
@@ -383,13 +449,25 @@ public final class LedgerInteractions {
         if (isBarrel) {
             cancelServer(event);
             handleCreateFishery(serverLevel, data, empire, player, targetPos);
+            return;
         }
-        // 2e. Non-home block outside any region (and not a workplace room addition): interact normally.
+
+        // 2e. Unclaimed Smoker or Farm & Charm cooking block -> scan and register a new AUTO COOKHOUSE (and select it).
+        if (isCookhouseCreate) {
+            cancelServer(event);
+            handleCreateCookhouse(serverLevel, data, empire, player, targetPos, event.getFace());
+        }
+        // 2f. Non-home block outside any region (and not a workplace room addition): interact normally.
     }
 
-    private static boolean shouldCancelClientClick(BlockPos clickedPos, Direction face, boolean shiftDown,
-                                                   boolean isHomeBlock, RoomLabel farmBlockLabel,
-                                                   RoomLabel fisheryBlockLabel) {
+    private static boolean shouldCancelClientClick(Level level, BlockPos clickedPos, BlockState state, Direction face,
+                                                   boolean shiftDown, boolean isHomeBlock,
+                                                   RoomLabel farmBlockLabel, RoomLabel fisheryBlockLabel) {
+        RegionPayloads.RegionSnapshot selected = RegionClientCache.selectedRegion();
+        if (selected != null && ((selected.type() == RegionType.HOME && HomeRegionScanner.isSeparator(state))
+                || (selected.type() == RegionType.COOKHOUSE && CookhouseRegionScanner.isSeparator(state)))) {
+            return false;
+        }
         if (isHomeBlock) {
             return true;
         }
@@ -397,9 +475,12 @@ public final class LedgerInteractions {
         if (clickedSnap != null && !clickedSnap.valid()) {
             return true;
         }
-        RegionPayloads.RegionSnapshot selected = RegionClientCache.selectedRegion();
         boolean addingRoom = (selected != null && selected.type() == RegionType.FARM && farmBlockLabel != null)
-                || (selected != null && selected.type() == RegionType.FISHERY && fisheryBlockLabel != null);
+                || (selected != null && selected.type() == RegionType.FISHERY && fisheryBlockLabel != null)
+                || (selected != null && selected.type() == RegionType.HOME && !shiftDown
+                        && HomeRegionScanner.resolveRoomClickSeed(level, clickedPos, face) != null)
+                || (selected != null && selected.type() == RegionType.COOKHOUSE && !shiftDown
+                        && CookhouseRegionScanner.resolveRoomClickSeed(level, clickedPos, face) != null);
         if (clickedSnap == null && face != null && !addingRoom) {
             RegionPayloads.RegionSnapshot faceSnap = RegionClientCache.regionAt(clickedPos.relative(face));
             if (faceSnap != null) {
@@ -425,10 +506,12 @@ public final class LedgerInteractions {
         event.setCancellationResult(InteractionResult.SUCCESS);
     }
 
-    private static boolean isHomeBlockFor(RegionType type, boolean isBed, boolean isComposter, boolean isBarrel) {
+    private static boolean isHomeBlockFor(RegionType type, boolean isBed, boolean isComposter, boolean isBarrel,
+                                          boolean isCookhouseCreate) {
         return (type == RegionType.HOME && isBed)
                 || (type == RegionType.FARM && isComposter)
-                || (type == RegionType.FISHERY && isBarrel);
+                || (type == RegionType.FISHERY && isBarrel)
+                || (type == RegionType.COOKHOUSE && isCookhouseCreate);
     }
 
     private static void flushAdjacentDirtyWorkplaces(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
@@ -457,6 +540,8 @@ public final class LedgerInteractions {
             reportFarmSelection(level, data, player, existing, pos, wasValid);
         } else if (existing.type() == RegionType.FISHERY) {
             reportFisherySelection(level, data, player, existing, pos, wasValid);
+        } else if (existing.type() == RegionType.COOKHOUSE) {
+            reportCookhouseSelection(level, data, player, existing, pos, wasValid);
         }
     }
 
@@ -530,6 +615,8 @@ public final class LedgerInteractions {
             reportFarmRoomStatus(level, data, player, selected, pos, wasValid);
         } else if (selected.type() == RegionType.FISHERY) {
             reportFisheryRoomStatus(level, data, player, selected, pos, wasValid);
+        } else if (selected.type() == RegionType.COOKHOUSE) {
+            reportCookhouseRoomStatus(level, data, player, selected, pos, wasValid);
         }
     }
 
@@ -785,6 +872,143 @@ public final class LedgerInteractions {
     private static void failFishery(Player player, RegionInvalidReason reason) {
         player.displayClientMessage(
                 Component.translatable("message.empire.ledger.fishery.failed", reasonComponent(reason)), true);
+    }
+
+    private static void handleCreateCookhouse(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                              Player player, BlockPos cookingPos, @Nullable Direction clickedFace) {
+        long chunk = ChunkKeys.pack(cookingPos.getX() >> 4, cookingPos.getZ() >> 4);
+        if (!empire.state().staked().contains(chunk)) {
+            failCookhouse(player, RegionInvalidReason.UNSTAKED);
+            return;
+        }
+        CookhouseRegionScanner.ScanResult scan = CookhouseRegionScanner.scanNewCookhouse(
+                level, data, empire, cookingPos, clickedFace, RegionOrigin.AUTO);
+        if (!scan.succeeded()) {
+            failCookhouse(player, scan.failure());
+            return;
+        }
+        RegionRecord created = scan.region();
+        data.addRegion(created);
+        LedgerSelection.select(level, player, created.id());
+        RegionNetwork.pushToEmpire(level, empire.id());
+        playPageTurn(level, cookingPos, 1.1F);
+        player.displayClientMessage(Component.translatable(
+                "message.empire.ledger.cookhouse.created",
+                created.blockCount(),
+                created.storageBlocks().size(),
+                CivilianOccupations.activeWorkerCount(data, created),
+                RegionRules.workerCapacity(RegionType.COOKHOUSE)), true);
+    }
+
+    private static void handleRemoveCookhouseRoom(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                                  Player player, RegionRecord cookhouse, BlockPos pos) {
+        CookhouseRegionScanner.RemoveOutcome outcome = CookhouseRegionScanner.removeRoomAt(
+                level, data, cookhouse, pos, level.getGameTime());
+        if (outcome == CookhouseRegionScanner.RemoveOutcome.NONE) {
+            return;
+        }
+        if (outcome == CookhouseRegionScanner.RemoveOutcome.DELETED_REGION) {
+            LedgerSelection.clearForRegion(level, cookhouse.id());
+            RegionNetwork.pushToEmpire(level, empire.id());
+            playPageTurn(level, pos, 0.85F);
+            player.displayClientMessage(Component.translatable("message.empire.ledger.cookhouse.deleted"), true);
+            return;
+        }
+        RegionNetwork.pushToEmpire(level, empire.id());
+        playPageTurn(level, pos, 0.9F);
+        player.displayClientMessage(Component.translatable(
+                "message.empire.ledger.cookhouse.room_removed", cookhouse.rooms().size()), true);
+    }
+
+    private static void reportCookhouseRoomAdded(Player player, @Nullable RegionRecord.RoomRecord room) {
+        if (room == null) {
+            return;
+        }
+        if (room.isKitchen()) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.room_added_kitchen",
+                    room.blockCount(), room.storageCount()), true);
+        } else if (room.isCellar()) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.room_added_cellar",
+                    room.blockCount(), room.storageCount()), true);
+        } else {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.room_added_other",
+                    room.blockCount(), room.storageCount()), true);
+        }
+    }
+
+    private static void reportCookhouseSelection(ServerLevel level, EmpireSavedData data, Player player,
+                                                 RegionRecord cookhouse, BlockPos pos, boolean wasValid) {
+        if (cookhouse.valid()) {
+            playPageTurn(level, pos, wasValid ? 1.0F : 1.1F);
+            String key = wasValid ? "message.empire.ledger.cookhouse.selected" : "message.empire.ledger.cookhouse.restored";
+            int otherRooms = countCookhouseOtherRooms(cookhouse);
+            player.displayClientMessage(Component.translatable(
+                    key,
+                    cookhouse.validRoomCountWithLabel(RoomLabel.KITCHEN),
+                    cookhouse.validRoomCountWithLabel(RoomLabel.CELLAR),
+                    otherRooms,
+                    cookhouse.storageBlocks().size(),
+                    CivilianOccupations.activeWorkerCount(data, cookhouse),
+                    RegionRules.workerCapacity(RegionType.COOKHOUSE)), true);
+        } else {
+            playPageTurn(level, pos, 0.9F);
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.invalid", reasonComponent(cookhouse.invalidReason())), true);
+        }
+    }
+
+    private static void reportCookhouseRoomStatus(ServerLevel level, EmpireSavedData data, Player player,
+                                                  RegionRecord cookhouse, BlockPos pos, boolean wasValid) {
+        if (!cookhouse.valid()) {
+            playPageTurn(level, pos, 0.9F);
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.invalid", reasonComponent(cookhouse.invalidReason())), true);
+            return;
+        }
+        playPageTurn(level, pos, wasValid ? 1.0F : 1.1F);
+        RegionRecord.RoomRecord room = cookhouse.roomAt(pos);
+        if (room != null && !room.isValid()) {
+            RegionInvalidReason diag = CookhouseRegionScanner.diagnoseRoom(level, room);
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.room_status_invalid", reasonComponent(diag)), true);
+        } else if (room != null && room.isKitchen()) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.room_status_kitchen",
+                    room.isOutdoor() ? "outdoor" : "indoor",
+                    room.blockCount(),
+                    room.storageCount()), true);
+        } else if (room != null && room.isCellar()) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.room_status_cellar",
+                    room.blockCount(),
+                    room.storageCount()), true);
+        } else if (room != null) {
+            player.displayClientMessage(Component.translatable(
+                    "message.empire.ledger.cookhouse.room_status_other",
+                    room.isOutdoor() ? "outdoor" : "indoor",
+                    room.blockCount(),
+                    room.storageCount()), true);
+        } else {
+            reportCookhouseSelection(level, data, player, cookhouse, pos, wasValid);
+        }
+    }
+
+    private static int countCookhouseOtherRooms(RegionRecord cookhouse) {
+        int count = 0;
+        for (RegionRecord.RoomRecord room : cookhouse.rooms()) {
+            if (room.isValid() && !room.isKitchen() && !room.isCellar()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static void failCookhouse(Player player, RegionInvalidReason reason) {
+        player.displayClientMessage(
+                Component.translatable("message.empire.ledger.cookhouse.failed", reasonComponent(reason)), true);
     }
 
     private static void handleRemoveHomeRoom(ServerLevel level, EmpireSavedData data, EmpireRecord empire,

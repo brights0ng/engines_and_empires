@@ -159,6 +159,14 @@ public final class RegionRecord {
             return labels.contains(RoomLabel.WATERS);
         }
 
+        public boolean isKitchen() {
+            return labels.contains(RoomLabel.KITCHEN);
+        }
+
+        public boolean isCellar() {
+            return labels.contains(RoomLabel.CELLAR);
+        }
+
         /** Room-level validity (e.g. a {@code FISHERY} {@code DOCK} turns invalid if its {@code WATERS} fail). */
         public boolean isValid() {
             return valid;

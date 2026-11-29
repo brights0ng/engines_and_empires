@@ -166,6 +166,10 @@ public final class CivilianSkills {
     public static final double CONSTRUCT_BLOCK_BASE_XP = 1.0;
     /** Calibrated base XP per caught fish/item (~16–18 catches per 7m shift -> ~100 XP/day at Simple 1.0x speed). */
     public static final double FISH_CATCH_BASE_XP = 6.0;
+    /** PROVISIONAL: calibrated base XP per cooked item collected from a stove/smoker/furnace. */
+    public static final double COOK_ITEM_BASE_XP = 3.0;
+    /** PROVISIONAL: calibrated base XP per crafted food batch at a crafting table. */
+    public static final double CRAFT_FOOD_BASE_XP = 4.0;
     /** Fraction of base action XP awarded when a rookie fumbles a non-completing action (e.g. failed seed/till/miss). */
     public static final double FUMBLE_ATTEMPT_XP_FACTOR = 0.5;
 

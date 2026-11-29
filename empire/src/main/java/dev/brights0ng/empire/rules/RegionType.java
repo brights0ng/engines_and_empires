@@ -7,7 +7,8 @@ import javax.annotation.Nullable;
 public enum RegionType {
     HOME("home"),
     FARM("farm"),
-    FISHERY("fishery");
+    FISHERY("fishery"),
+    COOKHOUSE("cookhouse");
 
     private final String id;
 

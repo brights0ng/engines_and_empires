@@ -14,6 +14,7 @@ import javax.annotation.Nullable;
 
 import dev.brights0ng.empire.Empire;
 import dev.brights0ng.empire.EmpireConfig;
+import dev.brights0ng.empire.EmpireContent;
 import dev.brights0ng.empire.civilian.CivilianNetwork.CivilianSpeechPayload;
 import dev.brights0ng.empire.civilian.ai.CivilianAiController;
 import dev.brights0ng.empire.civilian.ai.CivilianAiGoal;
@@ -1561,7 +1562,7 @@ public class CivilianEntity extends PathfinderMob {
             if (stack.isEmpty() || properties == null || properties.nutrition() > missing) {
                 continue;
             }
-            if (FishingItems.isUnsafeFishFood(stack)) {
+            if (FishingItems.isUnsafeFishFood(stack) || stack.is(EmpireContent.CHARRED_SCRAP.get())) {
                 continue;
             }
             boolean rawProduce = FarmCrops.isRawFarmProduceFood(stack) || FishingItems.isRawFishFood(stack);

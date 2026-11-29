@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "simple_spoilage:ice_chest", "required": false },
+    { "id": "cold_sweat:icebox", "required": false }
+  ]
+}

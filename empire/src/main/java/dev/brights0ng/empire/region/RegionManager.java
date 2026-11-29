@@ -289,6 +289,8 @@ public final class RegionManager {
                 updateAutoFarm(overworld, data, empire, region, gameTime, allowShrinkFields);
             } else if (region.type() == RegionType.FISHERY && region.origin() == RegionOrigin.AUTO) {
                 updateAutoFishery(overworld, data, empire, region, gameTime);
+            } else if (region.type() == RegionType.COOKHOUSE && region.origin() == RegionOrigin.AUTO) {
+                updateAutoCookhouse(overworld, data, empire, region, gameTime);
             } else {
                 updateFixedRegion(overworld, data, empire, region, gameTime);
             }
@@ -316,7 +318,7 @@ public final class RegionManager {
             if (shapeChanged) {
                 data.replaceRegionBlocks(region, rescan.blocks());
             }
-            boolean roomsChanged = region.setRooms(rescan.partition());
+            boolean roomsChanged = region.setRoomRecords(rescan.rooms(), rescan.separators());
             if (roomsChanged) {
                 data.setDirty();
             }
@@ -401,6 +403,38 @@ public final class RegionManager {
         }
     }
 
+    private static void updateAutoCookhouse(ServerLevel overworld, EmpireSavedData data, EmpireRecord empire,
+                                            RegionRecord region, long gameTime) {
+        CookhouseRegionScanner.RescanResult rescan = CookhouseRegionScanner.rescan(overworld, data, empire, region);
+        if (rescan.seed() != region.seed()) {
+            region.setSeed(rescan.seed());
+            data.setDirty();
+        }
+        if (rescan.succeeded()) {
+            boolean shapeChanged = !region.blocks().equals(rescan.blocks());
+            if (shapeChanged) {
+                data.replaceRegionBlocks(region, rescan.blocks());
+            }
+            boolean roomsChanged = region.setRoomRecords(rescan.rooms(), rescan.separators());
+            if (roomsChanged) {
+                data.setDirty();
+            }
+            boolean becameValid = !region.valid();
+            if (becameValid) {
+                region.markValid();
+                SCHEDULED_EXPIRIES.remove(region.id());
+                data.setDirty();
+                CivilianOccupations.onWorkplaceValidityChanged(overworld, data, region);
+            }
+            if (shapeChanged || roomsChanged || becameValid) {
+                region.bumpRevision();
+                RegionNetwork.pushToEmpire(overworld, region.empireId());
+            }
+        } else {
+            applyInvalid(overworld, data, region, rescan.failure(), gameTime);
+        }
+    }
+
     private static void updateFixedRegion(ServerLevel overworld, EmpireSavedData data, EmpireRecord empire,
                                           RegionRecord region, long gameTime) {
         boolean roomsChanged = region.type() == RegionType.HOME
@@ -409,6 +443,7 @@ public final class RegionManager {
             case HOME -> HomeRegionScanner.validate(overworld, data, empire, region);
             case FARM -> FarmRegionScanner.validate(overworld, data, empire, region);
             case FISHERY -> FisheryRegionScanner.validate(overworld, data, empire, region);
+            case COOKHOUSE -> CookhouseRegionScanner.validate(overworld, data, empire, region);
         };
         if (reason == RegionInvalidReason.NONE) {
             boolean becameValid = !region.valid();

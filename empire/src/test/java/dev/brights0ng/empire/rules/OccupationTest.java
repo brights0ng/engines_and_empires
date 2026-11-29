@@ -25,18 +25,21 @@ class OccupationTest {
         assertEquals(Occupation.FARMER, Occupation.byId("FARMER"));
         assertEquals(Occupation.FISHER, Occupation.byId("fisher"));
         assertEquals(Occupation.FISHER, Occupation.byId("FISHER"));
+        assertEquals(Occupation.CHEF, Occupation.byId("chef"));
+        assertEquals(Occupation.CHEF, Occupation.byId("CHEF"));
         assertNull(Occupation.byId(null));
         assertNull(Occupation.byId(""));
         assertNull(Occupation.byId("blacksmith"));
 
         assertEquals(Occupation.FARMER, Occupation.forRegionType(RegionType.FARM));
         assertEquals(Occupation.FISHER, Occupation.forRegionType(RegionType.FISHERY));
+        assertEquals(Occupation.CHEF, Occupation.forRegionType(RegionType.COOKHOUSE));
         assertNull(Occupation.forRegionType(RegionType.HOME));
         assertNull(Occupation.forRegionType(null));
     }
 
     @Test
-    void farmerAndFisherDefaultsAndRegionCapacity() {
+    void farmerFisherAndChefDefaultsAndRegionCapacity() {
         assertFalse(Occupation.UNEMPLOYED.isEmployed());
         assertTrue(Occupation.FARMER.isEmployed());
         assertEquals(RegionType.FARM, Occupation.FARMER.workplaceType());
@@ -48,10 +51,17 @@ class OccupationTest {
         assertFalse(Occupation.FISHER.indoor(), "fisher work is outdoor (04:00-16:00)");
         assertEquals(CivilianSchedule.DEFAULT_WORK_ASK_TICKS, Occupation.FISHER.defaultDailyAskTicks());
 
+        assertTrue(Occupation.CHEF.isEmployed());
+        assertEquals(RegionType.COOKHOUSE, Occupation.CHEF.workplaceType());
+        assertTrue(Occupation.CHEF.indoor(), "chef work is indoor (unconstrained by outdoor window)");
+        assertEquals(CivilianSchedule.DEFAULT_WORK_ASK_TICKS, Occupation.CHEF.defaultDailyAskTicks());
+
         assertEquals(1, RegionRules.FARM_MAX_WORKERS);
         assertEquals(1, RegionRules.FISHERY_MAX_WORKERS);
+        assertEquals(1, RegionRules.COOKHOUSE_MAX_WORKERS);
         assertEquals(1, RegionRules.workerCapacity(RegionType.FARM));
         assertEquals(1, RegionRules.workerCapacity(RegionType.FISHERY));
+        assertEquals(1, RegionRules.workerCapacity(RegionType.COOKHOUSE));
         assertEquals(0, RegionRules.workerCapacity(RegionType.HOME));
         assertEquals(0, RegionRules.workerCapacity(null));
     }

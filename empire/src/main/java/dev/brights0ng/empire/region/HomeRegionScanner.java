@@ -25,10 +25,12 @@ import dev.brights0ng.empire.rules.RegionOrigin;
 import dev.brights0ng.empire.rules.RegionRooms;
 import dev.brights0ng.empire.rules.RegionRules;
 import dev.brights0ng.empire.rules.RegionType;
+import dev.brights0ng.empire.rules.RoomLabel;
 import dev.brights0ng.empire.rules.RoomSeparator;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -43,7 +45,12 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * Flood-fill scanner and validator for {@link RegionType#HOME} regions (D4, D5).
+ * Flood-fill scanner, room manager, and validator for {@link RegionType#HOME} regions (D4, D5; updated 2026-11-28).
+ *
+ * <p>Indoor-region single-room model (Bright, 2026-11-28): initial {@code HOME} creation only generates the single room
+ * containing the seed bed (stopping at door separators). Additional rooms beyond a door separator are added explicitly
+ * by clicking a block in the adjoining room while holding the Administrative Ledger with the {@code HOME} selected.
+ * Rooms of a {@code HOME} remain connected via door separators ({@link RoomSeparator#DOOR}).
  */
 public final class HomeRegionScanner {
 
@@ -57,7 +64,7 @@ public final class HomeRegionScanner {
 
     /** Minimum block light required on spawnable floor spots (provisional default, D5). */
     public static final int MIN_BLOCK_LIGHT = 1;
-    /** Room separator categories for {@link RegionType#HOME}: doors only. */
+    /** Room separator categories for {@link RegionType#HOME}: doors only (Bright, 2026-11-28). */
     public static final Set<RoomSeparator> HOME_SEPARATORS = EnumSet.of(RoomSeparator.DOOR);
 
     private static final int[] DX = {1, -1, 0, 0, 0, 0};
@@ -71,11 +78,18 @@ public final class HomeRegionScanner {
         }
     }
 
-    public record RescanResult(Set<Long> blocks, RegionRooms.Partition partition, long seed,
-                               RegionInvalidReason failure) {
+    public record AddRoomResult(@Nullable RegionRecord.RoomRecord room, RegionInvalidReason failure) {
 
         public boolean succeeded() {
-            return failure == RegionInvalidReason.NONE && !blocks.isEmpty();
+            return room != null && failure == RegionInvalidReason.NONE;
+        }
+    }
+
+    public record RescanResult(Set<Long> blocks, List<RegionRecord.RoomRecord> rooms, Set<Long> separators,
+                               long seed, RegionInvalidReason failure) {
+
+        public boolean succeeded() {
+            return failure == RegionInvalidReason.NONE && !blocks.isEmpty() && !rooms.isEmpty();
         }
     }
 
@@ -85,10 +99,115 @@ public final class HomeRegionScanner {
         DELETED_REGION
     }
 
+    /** True if {@code state} is a {@code HOME} room separator (doors only). */
+    public static boolean isSeparator(BlockState state) {
+        return RegionRoomScanner.isSeparator(state, HOME_SEPARATORS);
+    }
+
+    /**
+     * Resolves an interior starting cell for adding a room to a selected {@code HOME}: uses {@code clickedPos} if it
+     * is a non-separator whitelisted interior block, otherwise tries {@code clickedPos.relative(face)} (so clicking a
+     * floor or wall inside the room beyond a door resolves to that room's air).
+     */
+    @Nullable
+    public static BlockPos resolveRoomClickSeed(BlockGetter level, BlockPos clickedPos, @Nullable Direction face) {
+        BlockState state = level.getBlockState(clickedPos);
+        if (isSeparator(state)) {
+            return null;
+        }
+        if (isInterior(level, clickedPos, state)) {
+            return clickedPos.immutable();
+        }
+        if (face != null) {
+            BlockPos adj = clickedPos.relative(face);
+            BlockState adjState = level.getBlockState(adj);
+            if (!isSeparator(adjState) && isInterior(level, adj, adjState)) {
+                return adj.immutable();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Flood-fills a single adjoining room beyond a door separator and adds it to {@code home} (Bright, 2026-11-28).
+     * The new room must be connected to at least one existing room of {@code home} through a door separator.
+     */
+    public static AddRoomResult addRoom(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                        RegionRecord home, BlockPos clickedPos, @Nullable Direction face) {
+        BlockPos seedPos = resolveRoomClickSeed(level, clickedPos, face);
+        if (seedPos == null) {
+            return new AddRoomResult(null, RegionInvalidReason.TOO_SMALL);
+        }
+        if (!level.hasChunkAt(seedPos)) {
+            return new AddRoomResult(null, RegionInvalidReason.UNSTAKED);
+        }
+        long chunk = ChunkKeys.pack(seedPos.getX() >> 4, seedPos.getZ() >> 4);
+        if (!empire.state().staked().contains(chunk)) {
+            return new AddRoomResult(null, RegionInvalidReason.UNSTAKED);
+        }
+        if (isExposedToSky(level, seedPos.getX(), seedPos.getY(), seedPos.getZ())) {
+            return new AddRoomResult(null, RegionInvalidReason.EXPOSED_TO_SKY);
+        }
+        RegionRecord existingAtSeed = data.regionAt(seedPos);
+        if (existingAtSeed != null) {
+            return new AddRoomResult(null, RegionInvalidReason.OVERLAPS_EXISTING);
+        }
+
+        LongOpenHashSet existingRoomBlocks = collectAllRoomBlocks(home.rooms());
+        int budget = Math.max(1, RegionRules.HOME_MAX_BLOCKS - home.blockCount());
+        RegionFloodFill.Result fill = floodFillSingleRoom(
+                level, data, empire,
+                seedPos.getX(), seedPos.getY(), seedPos.getZ(),
+                home.id(), existingRoomBlocks, budget);
+        if (!fill.succeeded()) {
+            return new AddRoomResult(null, fill.failure());
+        }
+
+        Set<Long> newBlocks = fill.blocks();
+        // Verify the new room connects to an existing room of this HOME via at least one door separator.
+        Set<Long> bridgeDoors = findSeparatorsBetween(level, data, empire, home.id(), newBlocks, existingRoomBlocks);
+        if (bridgeDoors.isEmpty()) {
+            return new AddRoomResult(null, RegionInvalidReason.NOT_CONNECTED);
+        }
+
+        boolean outdoor = isRoomOutdoor(level, newBlocks);
+        Set<RoomLabel> labels = EnumSet.of(outdoor ? RoomLabel.OUTDOOR : RoomLabel.INDOOR);
+        long roomSeed = pickRoomSeed(level, newBlocks, seedPos.asLong());
+
+        List<RegionRecord.RoomRecord> updatedRooms = new ArrayList<>(home.rooms().size() + 1);
+        for (RegionRecord.RoomRecord r : home.rooms()) {
+            updatedRooms.add(new RegionRecord.RoomRecord(
+                    updatedRooms.size(), r.seed(), r.blocks(), r.labels(), r.storageBlocks()));
+        }
+        RegionRecord.RoomRecord addedRoom = new RegionRecord.RoomRecord(
+                updatedRooms.size(), roomSeed, newBlocks, labels, List.of());
+        updatedRooms.add(addedRoom);
+
+        Set<Long> allSeparators = collectConnectingSeparators(level, data, empire, home.id(), updatedRooms);
+        Set<Long> allBlocks = unionRoomsAndSeparators(updatedRooms, allSeparators);
+
+        if (allBlocks.size() > RegionRules.HOME_MAX_BLOCKS) {
+            return new AddRoomResult(null, RegionInvalidReason.TOO_LARGE);
+        }
+        // Check hazards inside/adjacent to the new room and monster-safe light if the added room is indoor.
+        RegionInvalidReason roomCheck = validateSingleRoomAddition(level, newBlocks, outdoor);
+        if (roomCheck != RegionInvalidReason.NONE) {
+            return new AddRoomResult(null, roomCheck);
+        }
+
+        data.replaceRegionBlocks(home, allBlocks);
+        home.setRoomRecords(updatedRooms, allSeparators);
+        home.setSeed(resolveSeed(level, home));
+        home.bumpRevision();
+        data.setDirty();
+
+        RegionManager.updateRegion(level, data, home, level.getGameTime());
+        return new AddRoomResult(home.roomAt(seedPos), RegionInvalidReason.NONE);
+    }
+
     /**
      * Removes the room containing {@code pos} from {@code home}, deleting {@code home} if no rooms (or no kept indoor
-     * rooms connected to remaining outdoor porches) remain. Any door separators bordering the removed room are added to
-     * {@code home.blockedSeparators()} so future {@code AUTO} rescans do not re-absorb the removed room.
+     * rooms connected to remaining rooms) remain.
      */
     public static RemoveOutcome removeRoomAt(ServerLevel level, EmpireSavedData data, RegionRecord home,
                                              BlockPos pos, long gameTime) {
@@ -116,30 +235,24 @@ public final class HomeRegionScanner {
             }
         }
 
-        // Identify separators bordering the removed room so they are severed and blocked from future auto-rescans.
-        LongOpenHashSet severedSeparators = new LongOpenHashSet();
         LongOpenHashSet keptSeparators = new LongOpenHashSet();
         LongIterator sepIt = home.separators().iterator();
         while (sepIt.hasNext()) {
             long sep = sepIt.nextLong();
-            if (isAdjacentToBlockSet(sep, target.blocks())) {
-                severedSeparators.add(sep);
-            } else {
+            if (!isAdjacentToBlockSet(sep, target.blocks())) {
                 keptSeparators.add(sep);
             }
         }
 
-        // Drop outdoor rooms that are no longer connected to any kept indoor room (so removing the sole indoor room
-        // of a home with a covered porch deletes the home cleanly instead of leaving an orphaned porch).
+        // Keep rooms still connected to a kept indoor room (dropping orphaned porches or cut-off annexes).
         List<RegionRecord.RoomRecord> remaining = new ArrayList<>();
         if (hasKeptIndoor) {
+            int anchorIdx = pickPrimaryRoomIndex(level, candidates, home.seed());
             boolean[] reachable = new boolean[candidates.size()];
             Deque<Integer> queue = new ArrayDeque<>();
-            for (int i = 0; i < candidates.size(); i++) {
-                if (!candidates.get(i).isOutdoor()) {
-                    reachable[i] = true;
-                    queue.add(i);
-                }
+            if (anchorIdx >= 0) {
+                reachable[anchorIdx] = true;
+                queue.add(anchorIdx);
             }
             while (!queue.isEmpty()) {
                 RegionRecord.RoomRecord cur = candidates.get(queue.poll());
@@ -163,7 +276,6 @@ public final class HomeRegionScanner {
                 }
             }
         } else if (target.isOutdoor()) {
-            // If an invalid home had only outdoor rooms and the player removes one, keep any other rooms until empty.
             remaining.addAll(candidates);
         }
 
@@ -173,15 +285,19 @@ public final class HomeRegionScanner {
             return RemoveOutcome.DELETED_REGION;
         }
 
-        // Keep only separators still adjacent to at least one kept room.
+        // Keep only separators still bridging at least two kept rooms.
         List<Long> finalSeparators = new ArrayList<>();
         LongIterator ksIt = keptSeparators.iterator();
         while (ksIt.hasNext()) {
             long sep = ksIt.nextLong();
+            int adjRooms = 0;
             for (RegionRecord.RoomRecord room : remaining) {
                 if (isAdjacentToBlockSet(sep, room.blocks())) {
-                    finalSeparators.add(sep);
-                    break;
+                    adjRooms++;
+                    if (adjRooms >= 2) {
+                        finalSeparators.add(sep);
+                        break;
+                    }
                 }
             }
         }
@@ -195,15 +311,6 @@ public final class HomeRegionScanner {
         }
         allBlocks.addAll(finalSeparators);
 
-        if (!severedSeparators.isEmpty()) {
-            List<Long> blocked = new ArrayList<>(severedSeparators.size());
-            LongIterator blIt = severedSeparators.iterator();
-            while (blIt.hasNext()) {
-                blocked.add(blIt.nextLong());
-            }
-            home.addBlockedSeparators(blocked);
-        }
-
         data.replaceRegionBlocks(home, allBlocks);
         home.setRoomRecords(remaining, finalSeparators);
         home.setSeed(resolveSeed(level, home));
@@ -214,7 +321,49 @@ public final class HomeRegionScanner {
         return RemoveOutcome.REMOVED_ROOM;
     }
 
+    private static int pickPrimaryRoomIndex(ServerLevel level, List<RegionRecord.RoomRecord> rooms, long homeSeed) {
+        for (int i = 0; i < rooms.size(); i++) {
+            RegionRecord.RoomRecord r = rooms.get(i);
+            if (!r.isOutdoor() && r.blocks().contains(homeSeed)) {
+                return i;
+            }
+        }
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < rooms.size(); i++) {
+            RegionRecord.RoomRecord r = rooms.get(i);
+            if (r.isOutdoor()) {
+                continue;
+            }
+            LongIterator it = r.blocks().iterator();
+            while (it.hasNext()) {
+                long k = it.nextLong();
+                cursor.set(BlockKeys.getX(k), BlockKeys.getY(k), BlockKeys.getZ(k));
+                if (level.hasChunkAt(cursor) && CivilianBeds.isBedHead(level.getBlockState(cursor))) {
+                    return i;
+                }
+            }
+        }
+        for (int i = 0; i < rooms.size(); i++) {
+            if (!rooms.get(i).isOutdoor()) {
+                return i;
+            }
+        }
+        return rooms.isEmpty() ? -1 : 0;
+    }
+
     private static boolean isAdjacentToBlockSet(long packedPos, LongSet set) {
+        int x = BlockKeys.getX(packedPos);
+        int y = BlockKeys.getY(packedPos);
+        int z = BlockKeys.getZ(packedPos);
+        for (int i = 0; i < 6; i++) {
+            if (set.contains(BlockKeys.pack(x + DX[i], y + DY[i], z + DZ[i]))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAdjacentToSet(long packedPos, Set<Long> set) {
         int x = BlockKeys.getX(packedPos);
         int y = BlockKeys.getY(packedPos);
         int z = BlockKeys.getZ(packedPos);
@@ -270,21 +419,28 @@ public final class HomeRegionScanner {
     }
 
     /**
-     * Flood-fills a candidate {@link RegionType#HOME} starting at {@code start} and validates it against all D5 rules.
-     * Does not register the resulting region in {@code data}; the caller decides whether to persist it.
+     * Flood-fills a candidate single-room {@link RegionType#HOME} starting at {@code start} (stopping at door
+     * separators) and validates it against all D5 rules. Does not register the resulting region in {@code data}.
      */
     public static ScanResult scan(ServerLevel level, EmpireSavedData data, EmpireRecord empire, BlockPos start,
                                   RegionOrigin origin) {
-        RegionFloodFill.Result fill = floodFill(
-                level, data, empire, start.getX(), start.getY(), start.getZ(), null, null);
+        RegionFloodFill.Result fill = floodFillSingleRoom(
+                level, data, empire, start.getX(), start.getY(), start.getZ(),
+                null, LongSets.EMPTY_SET, RegionRules.HOME_MAX_BLOCKS);
 
         if (!fill.succeeded()) {
             return new ScanResult(null, fill.failure());
         }
 
+        boolean outdoor = isRoomOutdoor(level, fill.blocks());
+        Set<RoomLabel> labels = EnumSet.of(outdoor ? RoomLabel.OUTDOOR : RoomLabel.INDOOR);
+        long roomSeed = pickRoomSeed(level, fill.blocks(), start.asLong());
+        RegionRecord.RoomRecord singleRoom = new RegionRecord.RoomRecord(
+                0, roomSeed, fill.blocks(), labels, List.of());
+
         RegionRecord candidate = new RegionRecord(
-                UUID.randomUUID(), empire.id(), RegionType.HOME, origin, start.asLong(), fill.blocks());
-        candidate.setRooms(partitionRooms(level, fill.blocks()));
+                UUID.randomUUID(), empire.id(), RegionType.HOME, origin, roomSeed, fill.blocks());
+        candidate.setRoomRecords(List.of(singleRoom), Set.of());
         RegionInvalidReason reason = validatePartitioned(level, data, empire, candidate);
         if (reason != RegionInvalidReason.NONE) {
             return new ScanResult(null, reason);
@@ -293,31 +449,139 @@ public final class HomeRegionScanner {
     }
 
     /**
-     * Re-flood-fills an existing {@code AUTO} {@link RegionType#HOME} from its seed coordinate (migrating the seed to
-     * another indoor bed currently in {@code region}'s block set if the original seed is no longer an indoor bed, or
-     * keeping it fixed otherwise), partitions rooms, and validates the resulting shape against all D5 rules.
+     * Re-flood-fills an existing {@code AUTO} {@link RegionType#HOME} per room (each room stopping at door separators;
+     * merging rooms whose separating wall/door was knocked down), recomputes shared connecting doors, and validates
+     * against all D5 rules.
      */
     public static RescanResult rescan(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
                                       RegionRecord region) {
-        long seed = resolveSeed(level, region);
-        if (!empire.state().staked().contains(BlockKeys.chunkKey(seed))) {
-            return new RescanResult(Set.of(), RegionRooms.Partition.EMPTY, seed, RegionInvalidReason.UNSTAKED);
+        List<RegionRecord.RoomRecord> oldRooms = region.rooms();
+        if (oldRooms.isEmpty()) {
+            // Legacy single-block-set save fallback: rescan from region.seed().
+            long seed = resolveSeed(level, region);
+            if (!empire.state().staked().contains(BlockKeys.chunkKey(seed))) {
+                return new RescanResult(Set.of(), List.of(), Set.of(), seed, RegionInvalidReason.UNSTAKED);
+            }
+            RegionFloodFill.Result fill = floodFillSingleRoom(
+                    level, data, empire, BlockKeys.getX(seed), BlockKeys.getY(seed), BlockKeys.getZ(seed),
+                    region.id(), LongSets.EMPTY_SET, RegionRules.HOME_MAX_BLOCKS);
+            if (!fill.succeeded()) {
+                return new RescanResult(Set.of(), List.of(), Set.of(), seed, fill.failure());
+            }
+            boolean outdoor = isRoomOutdoor(level, fill.blocks());
+            RegionRecord.RoomRecord room = new RegionRecord.RoomRecord(
+                    0, seed, fill.blocks(), EnumSet.of(outdoor ? RoomLabel.OUTDOOR : RoomLabel.INDOOR), List.of());
+            RegionRecord candidate = new RegionRecord(
+                    region.id(), region.empireId(), region.type(), region.origin(), seed, fill.blocks());
+            candidate.setRoomRecords(List.of(room), Set.of());
+            RegionInvalidReason reason = validatePartitioned(level, data, empire, candidate);
+            if (reason != RegionInvalidReason.NONE) {
+                return new RescanResult(Set.of(), List.of(room), Set.of(), seed, reason);
+            }
+            return new RescanResult(fill.blocks(), List.of(room), Set.of(), seed, RegionInvalidReason.NONE);
         }
-        RegionFloodFill.Result fill = floodFill(
-                level, data, empire, BlockKeys.getX(seed), BlockKeys.getY(seed), BlockKeys.getZ(seed),
-                region.id(), region.blockedSeparators());
-        if (!fill.succeeded()) {
-            return new RescanResult(Set.of(), RegionRooms.Partition.EMPTY, seed, fill.failure());
+
+        // Rescan each existing room from its own seed (stopping at door separators).
+        // If two rooms merged (wall/door removed), deduplicate via covered blocks.
+        List<RegionRecord.RoomRecord> rescannedRooms = new ArrayList<>(oldRooms.size());
+        LongOpenHashSet coveredBlocks = new LongOpenHashSet();
+        for (RegionRecord.RoomRecord oldRoom : oldRooms) {
+            long roomSeed = resolveSingleRoomSeed(level, oldRoom);
+            if (roomSeed == Long.MIN_VALUE || coveredBlocks.contains(roomSeed)) {
+                continue;
+            }
+            if (!empire.state().staked().contains(BlockKeys.chunkKey(roomSeed))) {
+                return new RescanResult(Set.of(), List.of(), Set.of(), region.seed(), RegionInvalidReason.UNSTAKED);
+            }
+            RegionFloodFill.Result fill = floodFillSingleRoom(
+                    level, data, empire,
+                    BlockKeys.getX(roomSeed), BlockKeys.getY(roomSeed), BlockKeys.getZ(roomSeed),
+                    region.id(), LongSets.EMPTY_SET, RegionRules.HOME_MAX_BLOCKS);
+            if (!fill.succeeded()) {
+                return new RescanResult(Set.of(), List.of(), Set.of(), region.seed(), fill.failure());
+            }
+            Set<Long> blocks = fill.blocks();
+            // If this fill overlaps an already-rescanned room (wall/door knocked down), skip duplicate.
+            if (sharesAnyBlock(coveredBlocks, blocks)) {
+                continue;
+            }
+            for (long key : blocks) {
+                coveredBlocks.add(key);
+            }
+            boolean outdoor = isRoomOutdoor(level, blocks);
+            Set<RoomLabel> labels = EnumSet.of(outdoor ? RoomLabel.OUTDOOR : RoomLabel.INDOOR);
+            long updatedSeed = pickRoomSeed(level, blocks, roomSeed);
+            rescannedRooms.add(new RegionRecord.RoomRecord(
+                    rescannedRooms.size(), updatedSeed, blocks, labels, List.of()));
         }
-        RegionRooms.Partition partition = partitionRooms(level, fill.blocks());
+
+        if (rescannedRooms.isEmpty()) {
+            return new RescanResult(Set.of(), List.of(), Set.of(), region.seed(), RegionInvalidReason.TOO_SMALL);
+        }
+
+        // Recompute door separators bridging rooms; keep only the connected component anchored at the primary room
+        // (so walling off a doorway cleanly detaches the walled-off room).
+        Set<Long> separators = collectConnectingSeparators(level, data, empire, region.id(), rescannedRooms);
+        List<RegionRecord.RoomRecord> connected = filterConnectedRooms(level, rescannedRooms, separators, region.seed());
+        if (connected.size() != rescannedRooms.size()) {
+            separators = collectConnectingSeparators(level, data, empire, region.id(), connected);
+        }
+
+        List<RegionRecord.RoomRecord> indexed = new ArrayList<>(connected.size());
+        for (RegionRecord.RoomRecord r : connected) {
+            indexed.add(new RegionRecord.RoomRecord(
+                    indexed.size(), r.seed(), r.blocks(), r.labels(), r.storageBlocks()));
+        }
+        Set<Long> allBlocks = unionRoomsAndSeparators(indexed, separators);
         RegionRecord candidate = new RegionRecord(
-                region.id(), region.empireId(), region.type(), region.origin(), seed, fill.blocks());
-        candidate.setRooms(partition);
+                region.id(), region.empireId(), region.type(), region.origin(), region.seed(), allBlocks);
+        candidate.setRoomRecords(indexed, separators);
+        long resolvedSeed = resolveSeed(level, candidate);
+        candidate.setSeed(resolvedSeed);
+
         RegionInvalidReason reason = validatePartitioned(level, data, empire, candidate);
         if (reason != RegionInvalidReason.NONE) {
-            return new RescanResult(Set.of(), partition, seed, reason);
+            return new RescanResult(Set.of(), indexed, separators, resolvedSeed, reason);
         }
-        return new RescanResult(fill.blocks(), partition, seed, RegionInvalidReason.NONE);
+        return new RescanResult(allBlocks, indexed, separators, resolvedSeed, RegionInvalidReason.NONE);
+    }
+
+    private static List<RegionRecord.RoomRecord> filterConnectedRooms(ServerLevel level,
+                                                                      List<RegionRecord.RoomRecord> rooms,
+                                                                      Set<Long> separators,
+                                                                      long homeSeed) {
+        if (rooms.size() <= 1) {
+            return rooms;
+        }
+        int anchor = pickPrimaryRoomIndex(level, rooms, homeSeed);
+        if (anchor < 0) {
+            return rooms;
+        }
+        boolean[] visited = new boolean[rooms.size()];
+        Deque<Integer> queue = new ArrayDeque<>();
+        visited[anchor] = true;
+        queue.add(anchor);
+        while (!queue.isEmpty()) {
+            RegionRecord.RoomRecord cur = rooms.get(queue.poll());
+            for (long sep : separators) {
+                if (!isAdjacentToBlockSet(sep, cur.blocks())) {
+                    continue;
+                }
+                for (int j = 0; j < rooms.size(); j++) {
+                    if (!visited[j] && isAdjacentToBlockSet(sep, rooms.get(j).blocks())) {
+                        visited[j] = true;
+                        queue.add(j);
+                    }
+                }
+            }
+        }
+        List<RegionRecord.RoomRecord> out = new ArrayList<>(rooms.size());
+        for (int i = 0; i < rooms.size(); i++) {
+            if (visited[i]) {
+                out.add(rooms.get(i));
+            }
+        }
+        return out;
     }
 
     /**
@@ -360,14 +624,98 @@ public final class HomeRegionScanner {
         return foundAny ? anyMigrated : currentSeed;
     }
 
-    private static RegionFloodFill.Result floodFill(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
-                                                    int startX, int startY, int startZ,
-                                                    @Nullable UUID ignoreRegionId,
-                                                    @Nullable LongSet blockedSeparators) {
+    private static long resolveSingleRoomSeed(ServerLevel level, RegionRecord.RoomRecord room) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        long current = room.seed();
+        cursor.set(BlockKeys.getX(current), BlockKeys.getY(current), BlockKeys.getZ(current));
+        if (level.hasChunkAt(cursor)) {
+            BlockState st = level.getBlockState(cursor);
+            if (!isSeparator(st) && isInterior(level, cursor, st)
+                    && !isExposedToSky(level, cursor.getX(), cursor.getY(), cursor.getZ())) {
+                if (CivilianBeds.isBedHead(st)) {
+                    return current;
+                }
+            }
+        }
+        long bestBed = Long.MAX_VALUE;
+        boolean foundBed = false;
+        long bestAny = Long.MAX_VALUE;
+        boolean foundAny = false;
+        LongIterator it = room.blocks().iterator();
+        while (it.hasNext()) {
+            long key = it.nextLong();
+            int x = BlockKeys.getX(key);
+            int y = BlockKeys.getY(key);
+            int z = BlockKeys.getZ(key);
+            cursor.set(x, y, z);
+            if (!level.hasChunkAt(cursor)) {
+                continue;
+            }
+            BlockState st = level.getBlockState(cursor);
+            if (isSeparator(st) || !isInterior(level, cursor, st) || isExposedToSky(level, x, y, z)) {
+                continue;
+            }
+            if (CivilianBeds.isBedHead(st)) {
+                if (!foundBed || key < bestBed) {
+                    bestBed = key;
+                    foundBed = true;
+                }
+            }
+            if (!foundAny || key < bestAny) {
+                bestAny = key;
+                foundAny = true;
+            }
+        }
+        if (foundBed) {
+            return bestBed;
+        }
+        // Keep current seed if still valid non-separator interior; else migrate to best interior cell.
+        cursor.set(BlockKeys.getX(current), BlockKeys.getY(current), BlockKeys.getZ(current));
+        if (level.hasChunkAt(cursor)) {
+            BlockState st = level.getBlockState(cursor);
+            if (!isSeparator(st) && isInterior(level, cursor, st)
+                    && !isExposedToSky(level, cursor.getX(), cursor.getY(), cursor.getZ())) {
+                return current;
+            }
+        }
+        return foundAny ? bestAny : Long.MIN_VALUE;
+    }
+
+    private static long pickRoomSeed(ServerLevel level, Set<Long> roomBlocks, long preferred) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        if (roomBlocks.contains(preferred)) {
+            cursor.set(BlockKeys.getX(preferred), BlockKeys.getY(preferred), BlockKeys.getZ(preferred));
+            if (level.hasChunkAt(cursor) && CivilianBeds.isBedHead(level.getBlockState(cursor))) {
+                return preferred;
+            }
+        }
+        long bestBed = Long.MAX_VALUE;
+        boolean foundBed = false;
+        for (long key : roomBlocks) {
+            cursor.set(BlockKeys.getX(key), BlockKeys.getY(key), BlockKeys.getZ(key));
+            if (level.hasChunkAt(cursor) && CivilianBeds.isBedHead(level.getBlockState(cursor))) {
+                if (!foundBed || key < bestBed) {
+                    bestBed = key;
+                    foundBed = true;
+                }
+            }
+        }
+        if (foundBed) {
+            return bestBed;
+        }
+        return roomBlocks.contains(preferred) ? preferred : (roomBlocks.isEmpty() ? preferred : roomBlocks.iterator().next());
+    }
+
+    private static RegionFloodFill.Result floodFillSingleRoom(ServerLevel level, EmpireSavedData data,
+                                                              EmpireRecord empire,
+                                                              int startX, int startY, int startZ,
+                                                              @Nullable UUID ignoreRegionId,
+                                                              LongSet otherRoomBoundary,
+                                                              int maxBlocks) {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         return RegionFloodFill.fill(
                 startX, startY, startZ,
-                RegionRules.HOME_MAX_BLOCKS,
+                maxBlocks,
                 (x, y, z) -> {
                     cursor.set(x, y, z);
                     if (!level.hasChunkAt(cursor)) {
@@ -377,12 +725,15 @@ public final class HomeRegionScanner {
                     if (isHazard(state)) {
                         return RegionFloodFill.Cell.HAZARD;
                     }
+                    if (isSeparator(state)) {
+                        return RegionFloodFill.Cell.BOUNDARY;
+                    }
                     long chunk = ChunkKeys.pack(x >> 4, z >> 4);
                     if (!empire.state().staked().contains(chunk)) {
                         return RegionFloodFill.Cell.BOUNDARY;
                     }
                     long key = BlockKeys.pack(x, y, z);
-                    if (blockedSeparators != null && blockedSeparators.contains(key)) {
+                    if (otherRoomBoundary.contains(key)) {
                         return RegionFloodFill.Cell.BOUNDARY;
                     }
                     RegionRecord existing = data.regionAt(key);
@@ -396,6 +747,187 @@ public final class HomeRegionScanner {
                             ? RegionFloodFill.Cell.INCLUDE
                             : RegionFloodFill.Cell.BOUNDARY;
                 });
+    }
+
+    /** True if any cell in {@code roomBlocks} touches a non-separator whitelisted interior block exposed to open sky. */
+    private static boolean isRoomOutdoor(ServerLevel level, Set<Long> roomBlocks) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (long key : roomBlocks) {
+            int x = BlockKeys.getX(key);
+            int y = BlockKeys.getY(key);
+            int z = BlockKeys.getZ(key);
+            if (isExposedToSky(level, x, y, z)) {
+                return true;
+            }
+            for (int i = 0; i < 6; i++) {
+                int nx = x + DX[i];
+                int ny = y + DY[i];
+                int nz = z + DZ[i];
+                long nKey = BlockKeys.pack(nx, ny, nz);
+                if (roomBlocks.contains(nKey)) {
+                    continue;
+                }
+                cursor.set(nx, ny, nz);
+                if (!level.hasChunkAt(cursor) || !isExposedToSky(level, nx, ny, nz)) {
+                    continue;
+                }
+                BlockState state = level.getBlockState(cursor);
+                if (!isSeparator(state) && isInterior(level, cursor, state)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Set<Long> findSeparatorsBetween(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                                   UUID regionId, Set<Long> newRoom, LongSet existingRooms) {
+        Set<Long> found = new HashSet<>();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (long key : newRoom) {
+            int x = BlockKeys.getX(key);
+            int y = BlockKeys.getY(key);
+            int z = BlockKeys.getZ(key);
+            for (int i = 0; i < 6; i++) {
+                int nx = x + DX[i];
+                int ny = y + DY[i];
+                int nz = z + DZ[i];
+                long nKey = BlockKeys.pack(nx, ny, nz);
+                if (newRoom.contains(nKey) || existingRooms.contains(nKey) || found.contains(nKey)) {
+                    continue;
+                }
+                if (!empire.state().staked().contains(ChunkKeys.pack(nx >> 4, nz >> 4))) {
+                    continue;
+                }
+                RegionRecord owner = data.regionAt(nKey);
+                if (owner != null && !owner.id().equals(regionId)) {
+                    continue;
+                }
+                cursor.set(nx, ny, nz);
+                if (level.hasChunkAt(cursor)
+                        && isSeparator(level.getBlockState(cursor))
+                        && isAdjacentToBlockSet(nKey, existingRooms)) {
+                    found.add(nKey);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static Set<Long> collectConnectingSeparators(ServerLevel level, EmpireSavedData data, EmpireRecord empire,
+                                                         UUID regionId, List<RegionRecord.RoomRecord> rooms) {
+        if (rooms.size() < 2) {
+            return Set.of();
+        }
+        Set<Long> separators = new HashSet<>();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < rooms.size(); i++) {
+            LongIterator it = rooms.get(i).blocks().iterator();
+            while (it.hasNext()) {
+                long key = it.nextLong();
+                int x = BlockKeys.getX(key);
+                int y = BlockKeys.getY(key);
+                int z = BlockKeys.getZ(key);
+                for (int d = 0; d < 6; d++) {
+                    int nx = x + DX[d];
+                    int ny = y + DY[d];
+                    int nz = z + DZ[d];
+                    long nKey = BlockKeys.pack(nx, ny, nz);
+                    if (separators.contains(nKey)) {
+                        continue;
+                    }
+                    if (!empire.state().staked().contains(ChunkKeys.pack(nx >> 4, nz >> 4))) {
+                        continue;
+                    }
+                    RegionRecord owner = data.regionAt(nKey);
+                    if (owner != null && !owner.id().equals(regionId)) {
+                        continue;
+                    }
+                    cursor.set(nx, ny, nz);
+                    if (!level.hasChunkAt(cursor) || !isSeparator(level.getBlockState(cursor))) {
+                        continue;
+                    }
+                    for (int j = i + 1; j < rooms.size(); j++) {
+                        if (isAdjacentToBlockSet(nKey, rooms.get(j).blocks())) {
+                            separators.add(nKey);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return separators;
+    }
+
+    private static RegionInvalidReason validateSingleRoomAddition(ServerLevel level, Set<Long> blocks, boolean outdoor) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos below = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos neighbor = new BlockPos.MutableBlockPos();
+        for (long key : blocks) {
+            int x = BlockKeys.getX(key);
+            int y = BlockKeys.getY(key);
+            int z = BlockKeys.getZ(key);
+            cursor.set(x, y, z);
+            BlockState state = level.getBlockState(cursor);
+            if (isHazard(state)) {
+                return RegionInvalidReason.HAZARD;
+            }
+            for (int i = 0; i < 6; i++) {
+                int nx = x + DX[i];
+                int ny = y + DY[i];
+                int nz = z + DZ[i];
+                if (blocks.contains(BlockKeys.pack(nx, ny, nz))) {
+                    continue;
+                }
+                neighbor.set(nx, ny, nz);
+                if (level.hasChunkAt(neighbor) && isHazard(level.getBlockState(neighbor))) {
+                    return RegionInvalidReason.HAZARD;
+                }
+            }
+            if (!outdoor
+                    && state.getCollisionShape(level, cursor).isEmpty()
+                    && !state.is(BlockTags.WOOL_CARPETS)
+                    && !blocks.contains(BlockKeys.pack(x, y - 1, z))) {
+                below.set(x, y - 1, z);
+                BlockState belowState = level.getBlockState(below);
+                if (belowState.isFaceSturdy(level, below, Direction.UP)
+                        && level.getBrightness(LightLayer.BLOCK, cursor) < MIN_BLOCK_LIGHT) {
+                    return RegionInvalidReason.TOO_DARK;
+                }
+            }
+        }
+        return RegionInvalidReason.NONE;
+    }
+
+    private static LongOpenHashSet collectAllRoomBlocks(List<RegionRecord.RoomRecord> rooms) {
+        LongOpenHashSet set = new LongOpenHashSet();
+        for (RegionRecord.RoomRecord r : rooms) {
+            LongIterator it = r.blocks().iterator();
+            while (it.hasNext()) {
+                set.add(it.nextLong());
+            }
+        }
+        return set;
+    }
+
+    private static Set<Long> unionRoomsAndSeparators(List<RegionRecord.RoomRecord> rooms, Set<Long> separators) {
+        Set<Long> all = new HashSet<>(separators);
+        for (RegionRecord.RoomRecord r : rooms) {
+            LongIterator it = r.blocks().iterator();
+            while (it.hasNext()) {
+                all.add(it.nextLong());
+            }
+        }
+        return all;
+    }
+
+    private static boolean sharesAnyBlock(LongSet a, Set<Long> b) {
+        for (long key : b) {
+            if (a.contains(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

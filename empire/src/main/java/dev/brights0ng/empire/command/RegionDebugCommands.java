@@ -17,6 +17,7 @@ import dev.brights0ng.empire.data.EmpireRecord;
 import dev.brights0ng.empire.data.EmpireSavedData;
 import dev.brights0ng.empire.data.RegionRecord;
 import dev.brights0ng.empire.ledger.LedgerSelection;
+import dev.brights0ng.empire.region.CookhouseRegionScanner;
 import dev.brights0ng.empire.region.FarmRegionScanner;
 import dev.brights0ng.empire.region.FisheryRegionScanner;
 import dev.brights0ng.empire.region.HomeRegionScanner;
@@ -73,7 +74,13 @@ public final class RegionDebugCommands {
                                 .then(Commands.literal("auto")
                                         .executes(ctx -> scanFishery(ctx.getSource(), RegionOrigin.AUTO)))
                                 .then(Commands.literal("manual")
-                                        .executes(ctx -> scanFishery(ctx.getSource(), RegionOrigin.MANUAL)))))
+                                        .executes(ctx -> scanFishery(ctx.getSource(), RegionOrigin.MANUAL))))
+                        .then(Commands.literal("cookhouse")
+                                .executes(ctx -> scanCookhouse(ctx.getSource(), RegionOrigin.AUTO))
+                                .then(Commands.literal("auto")
+                                        .executes(ctx -> scanCookhouse(ctx.getSource(), RegionOrigin.AUTO)))
+                                .then(Commands.literal("manual")
+                                        .executes(ctx -> scanCookhouse(ctx.getSource(), RegionOrigin.MANUAL)))))
                 .then(Commands.literal("validate")
                         .executes(ctx -> validate(ctx.getSource())))
                 .then(Commands.literal("remove")
@@ -173,6 +180,9 @@ public final class RegionDebugCommands {
         int dockCount = 0;
         int validDockCount = 0;
         int watersCount = 0;
+        int kitchenCount = 0;
+        int cellarCount = 0;
+        int otherCount = 0;
         for (RegionRecord.RoomRecord room : rooms) {
             if (room.isOutdoor()) {
                 outdoorCount++;
@@ -194,6 +204,13 @@ public final class RegionDebugCommands {
             if (room.isWaters()) {
                 watersCount++;
             }
+            if (room.isKitchen()) {
+                kitchenCount++;
+            } else if (room.isCellar()) {
+                cellarCount++;
+            } else if (region.type() == RegionType.COOKHOUSE) {
+                otherCount++;
+            }
         }
         String here;
         if (region.isSeparator(pos)) {
@@ -214,9 +231,13 @@ public final class RegionDebugCommands {
         int docks = dockCount;
         int validDocks = validDockCount;
         int waters = watersCount;
+        int kitchens = kitchenCount;
+        int cellars = cellarCount;
+        int others = otherCount;
         String breakdown = switch (region.type()) {
             case FARM -> sheds + " shed, " + fields + " field, storage=" + region.storageBlocks().size();
             case FISHERY -> sheds + " shed, " + validDocks + "/" + docks + " dock, " + waters + " waters, storage=" + region.storageBlocks().size();
+            case COOKHOUSE -> kitchens + " kitchen, " + cellars + " cellar, " + others + " other, storage=" + region.storageBlocks().size();
             case HOME -> inRooms + " indoor, " + outRooms + " outdoor";
         };
         source.sendSuccess(() -> Component.literal("Rooms: " + rooms.size()
@@ -329,6 +350,49 @@ public final class RegionDebugCommands {
         source.sendSuccess(() -> Component.literal("Created " + origin.id() + " FISHERY [" + shortId(created.id())
                 + "]: " + created.blockCount() + " blocks, "
                 + created.roomCountWithLabel(RoomLabel.SHED) + " shed(s), "
+                + created.storageBlocks().size() + " storage"), true);
+        return 1;
+    }
+
+    private static int scanCookhouse(CommandSourceStack source, RegionOrigin origin) {
+        ServerLevel overworld = source.getServer().overworld();
+        if (source.getLevel() != overworld) {
+            source.sendFailure(Component.literal("Regions only exist in the Overworld"));
+            return 0;
+        }
+        EmpireRecord empire = empireOf(source, null);
+        if (empire == null) {
+            return 0;
+        }
+        BlockPos pos = BlockPos.containing(source.getPosition());
+        // Look at standing pos or 6-neighbors for a cookhouse create block.
+        BlockPos seedPos = CookhouseRegionScanner.isCreateBlock(overworld.getBlockState(pos)) ? pos : null;
+        if (seedPos == null) {
+            for (var dir : net.minecraft.core.Direction.values()) {
+                BlockPos adj = pos.relative(dir);
+                if (CookhouseRegionScanner.isCreateBlock(overworld.getBlockState(adj))) {
+                    seedPos = adj;
+                    break;
+                }
+            }
+        }
+        if (seedPos == null) {
+            source.sendFailure(Component.literal("COOKHOUSE scan failed at " + pos.toShortString() + ": no smoker or cooking block nearby"));
+            return 0;
+        }
+        EmpireSavedData data = EmpireSavedData.of(overworld);
+        CookhouseRegionScanner.ScanResult scan = CookhouseRegionScanner.scanNewCookhouse(
+                overworld, data, empire, seedPos, null, origin);
+        if (!scan.succeeded()) {
+            source.sendFailure(Component.literal("COOKHOUSE scan failed at " + seedPos.toShortString() + ": " + scan.failure().id()));
+            return 0;
+        }
+        RegionRecord created = scan.region();
+        data.addRegion(created);
+        RegionNetwork.pushToEmpire(overworld, empire.id());
+        source.sendSuccess(() -> Component.literal("Created " + origin.id() + " COOKHOUSE [" + shortId(created.id())
+                + "]: " + created.blockCount() + " blocks, "
+                + created.roomCountWithLabel(RoomLabel.KITCHEN) + " kitchen, "
                 + created.storageBlocks().size() + " storage"), true);
         return 1;
     }
