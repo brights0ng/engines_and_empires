@@ -6,6 +6,7 @@
 // the fixed walls' surface and keep-fine radius from the cell table; M8e e3: the dynamic start).
 // Edited by Claude: problem(), temperatures out of AirflowPlausibility's band as well as non-finite values (2026-11-21).
 // Edited by Claude: the fixed-wall surface is no longer a setting (M8e4).
+// Edited by Claude: the dynamic start's note, lava on a horizon (M8e4, decision 62).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -50,9 +51,9 @@ import dev.brights0ng.greedyfluids.solve.SteadyHeat3D;
  *   <li><b>Body heat (M7c c3):</b> {@link Bodies} replaces the moving heat sources (players).</li>
  *   <li><b>Saved state (M7d d2):</b> built from the tile's saved sections when there are any (decayed to the build
  *       tick, {@link AirflowSaved}); {@link #save} packs the current state the same way.</li>
- *   <li><b>Dynamic start (M8e e3; Bright, decisions 48–49, 53–56):</b> with the cell table's switch on and any source
- *       block or fixed wall, the region is moved toward GreedyFluids' heat-only estimate ({@link SteadyHeat3D}: lava
- *       steady, sources an in-game day on, air open to the sky (above its column's open height, as the borders'
+ *   <li><b>Dynamic start (M8e e3; Bright, decisions 48–49, 53–56, 62):</b> with the cell table's switch on and any
+ *       source block or fixed wall, the region is moved toward GreedyFluids' heat-only estimate ({@link SteadyHeat3D}:
+ *       lava and sources an in-game day on from cold, air open to the sky (above its column's open height, as the borders'
  *       enclosure test) tied to the weather) before its first frame: all the way when built
  *       fresh, by 1 − e^(−Δt/τ) when restored from a save Δt ticks old, so a save left alone decays toward the estimate
  *       rather than the background; skipped when that weight is under {@link #MIN_START_WEIGHT} (merges, splits and
