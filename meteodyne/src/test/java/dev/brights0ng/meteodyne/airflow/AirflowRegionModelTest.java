@@ -1,6 +1,7 @@
 // Written by Claude (GreedyFluids M7b b3); edited by Claude (M7d d2: save and restore; M7f: stores one by one; M8c c3:
 // the source-velocity radius from the spec).
 // Edited by Claude: temperatures out of the plausibility band are a runaway (2026-11-21).
+// Edited by Claude: the save's weight and the fresh-merge rule (M8e4, decision 63).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,6 +42,12 @@ class AirflowRegionModelTest {
      */
     private static AirflowRegionModel model(Map<Integer, Double> sources, boolean room, AirflowSaved.Section[] saved,
             long now) {
+        return model(sources, room, saved, now, false);
+    }
+
+    /** As above, with the dynamic start on or off (M8e4). */
+    private static AirflowRegionModel model(Map<Integer, Double> sources, boolean room, AirflowSaved.Section[] saved,
+            long now, boolean dynamicStart) {
         byte[] cells = new byte[AirflowSections.SECTION_CELLS];
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
@@ -53,7 +60,7 @@ class AirflowRegionModelTest {
             }
         }
         AirflowSections.Codes codes = new AirflowSections.Codes(0, 1, AirflowCells.AIR, cells);
-        AirflowCells.Table table = new AirflowCells.Table(1, new Cell[] {AIR, STONE});
+        AirflowCells.Table table = new AirflowCells.Table(1, new Cell[] {AIR, STONE}).withDynamicStart(dynamicStart);
         int[] at = sources.keySet().stream().mapToInt(Integer::intValue).toArray();
         double[] w = new double[at.length];
         for (int i = 0; i < at.length; i++) {
@@ -150,6 +157,41 @@ class AirflowRegionModelTest {
         AirflowRegionModel later = model(Map.of(), true, tile.sections(), 500 + 10 * (long) AirflowSaved.TAU_TICKS);
         assertEquals(10, later.region().sampleT(7.5, 3.5, 7.5), 0.01, "ten days later it is the background");
         assertFalse(model(Map.of()).restored());
+    }
+
+    /** M8e4 (decision 63): the save's weight, which the region manager reads to tell which regions opened fresh. */
+    @Test
+    void theSavesWeightIsTheDynamicStartsAndTellsAFreshOpening() {
+        assertEquals(1, AirflowRegionModel.restoreWeight(null, 500), "nothing saved");
+        assertEquals(1, AirflowRegionModel.restoreWeight(new AirflowSaved.Section[2], 500), "no section saved");
+        Map<Integer, Double> fire = Map.of(cell(8, 1, 8), 20_000.0);
+        AirflowRegionModel warm = model(fire, true, null, 0);
+        warm.step();
+        AirflowSaved.Section[] saved = warm.save(500).sections();
+        long day = (long) AirflowSaved.TAU_TICKS;
+        assertEquals(0, AirflowRegionModel.restoreWeight(saved, 500), 1e-12, "saved this tick");
+        assertEquals(-Math.expm1(-1), AirflowRegionModel.restoreWeight(saved, 500 + day), 1e-12, "a day old");
+        long fresh = 500 + (long) Math.ceil(-Math.log(1 - AirflowRegionModel.FRESH_WEIGHT) * AirflowSaved.TAU_TICKS);
+        assertTrue(AirflowRegionModel.restoreWeight(saved, fresh) >= AirflowRegionModel.FRESH_WEIGHT,
+                "about 4.6 days on, under 1 % of the save is left: fresh");
+        assertTrue(AirflowRegionModel.restoreWeight(saved, fresh - 100) < AirflowRegionModel.FRESH_WEIGHT);
+        AirflowRegionModel back = model(fire, true, saved, 500 + day, true);
+        assertTrue(back.restored());
+        assertEquals(AirflowRegionModel.restoreWeight(saved, 500 + day), back.startWeight(), 1e-12,
+                "the model's own start weight");
+        assertEquals(1, model(fire, true, null, 500, true).startWeight(), "built fresh");
+    }
+
+    /** M8e4 (decision 63): a merge is built fresh when every tile in it opened fresh, the earliest within a minute. */
+    @Test
+    void aMergeIsBuiltFreshWhenEveryTileOpenedFreshWithinAMinute() {
+        long minute = AirflowRegionModel.FRESH_MERGE_TICKS;
+        assertEquals(1200, minute, "60 s");
+        assertEquals(1000, AirflowRegionModel.freshMerge(new long[] {1100, 1000}, 1100), "the earliest: its own");
+        assertEquals(1000, AirflowRegionModel.freshMerge(new long[] {1000, 1100}, 1000 + minute), "a minute on");
+        assertEquals(-1, AirflowRegionModel.freshMerge(new long[] {1000, 1100}, 1001 + minute), "past a minute");
+        assertEquals(-1, AirflowRegionModel.freshMerge(new long[] {1000, -1}, 1100), "a tile from its save");
+        assertEquals(-1, AirflowRegionModel.freshMerge(new long[0], 1100));
     }
 
     @Test

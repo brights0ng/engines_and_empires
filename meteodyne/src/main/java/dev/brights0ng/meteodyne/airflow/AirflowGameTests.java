@@ -6,6 +6,7 @@
 // regions run without them; M8b5b: a cut room merges into one region and splits, the B3 test with merging off; M8c c0:
 // the recorder's background dump read back; M8c c4: a stand-in keeps a far tile alive).
 // Edited by Claude: a save that ran away heals when its tile is loaded (2026-11-21).
+// Edited by Claude: the cut room's merge, its tiles fresh, is built fresh at the merged estimate (M8e4, decision 63).
 // Edited by Claude: that test tolerates other tests' heat sources in its tile, and says where the worst cell is (M8e4).
 package dev.brights0ng.meteodyne.airflow;
 
@@ -877,7 +878,9 @@ public final class AirflowGameTests {
     /**
      * M8b5b (M1; Bright, 2026-11-18): the same cut room with merging on (LINKED, settle 1 s here). Once both tiles run
      * and the box has been chosen for the settle time, they merge into one region of 2 tiles, built from their save,
-     * and the room's far half warms through air that now crosses the old border. With the player moved out onto the
+     * and the room's far half warms through air that now crosses the old border. M8e4 (decision 63): both tiles opened
+     * fresh a moment before, so the merge is built fresh instead, at the merged estimate, and the far half opens warm
+     * from the campfire across the old border. With the player moved out onto the
      * roof (open air: no enclosed air, no links), the merged region splits after the settle time into the tile the
      * player still keeps; the far tile is dropped. With the player gone, it retires.
      */
@@ -939,7 +942,7 @@ public final class AirflowGameTests {
             }
         };
         long[] at = {level.getGameTime(), 0, 0, 0};
-        double[] seen = new double[2];
+        double[] seen = new double[2], atMerge = {Double.NaN};
         helper.startSequence()
                 .thenWaitUntil(() -> {
                     AirflowRegions.Region home = regions.regionAt(inside.x, inside.y, inside.z);
@@ -959,6 +962,14 @@ public final class AirflowGameTests {
                             "the box is the two tiles: " + regionLine(home, level));
                     helper.assertTrue(home.occupied() && !home.secondary(), "it holds the player: "
                             + regionLine(home, level));
+                    helper.assertTrue(home.freshMerge() && regions.freshMerges() == 1 && regions.restores() == 0,
+                            "M8e4: its tiles opened fresh moments ago, so it is built fresh, not from their save: "
+                                    + AirflowCommand.mergeLine(regions) + "; " + regions.restores() + " restores");
+                    atMerge[0] = farHalfOffset(home, border, y, z);
+                    // built from the tiles' save, the far half was 0.9-1.4 C over its background here (e4d's full
+                    // check); at the merged estimate, about 14
+                    helper.assertTrue(atMerge[0] > 5, "M8e4: the far half opens warm at the merged estimate, the "
+                            + "campfire's heat across the old border: " + atMerge[0] + " C over its background");
                 })
                 .thenWaitUntil(() -> {
                     AirflowRegions.Region home = regions.regionAt(inside.x, inside.y, inside.z);
@@ -981,11 +992,12 @@ public final class AirflowGameTests {
                 })
                 .thenExecute(() -> {
                     at[3] = level.getGameTime();
-                    Meteodyne.LOGGER.info("Airflow merge test: merged {} ticks after the start; far half {} C over its "
-                                    + "background with {} m/s across the old border {} ticks later; split {} ticks after "
-                                    + "the player left the room", at[1] - at[0], String.format(java.util.Locale.ROOT,
-                                    "%.2f", seen[0]), String.format(java.util.Locale.ROOT, "%.3f", seen[1]),
-                            at[2] - at[1], at[3] - at[2]);
+                    Meteodyne.LOGGER.info("Airflow merge test: merged {} ticks after the start, the far half at {} C "
+                                    + "over its background; {} C with {} m/s across the old border {} ticks later; "
+                                    + "split {} ticks after the player left the room", at[1] - at[0],
+                            String.format(java.util.Locale.ROOT, "%.2f", atMerge[0]),
+                            String.format(java.util.Locale.ROOT, "%.2f", seen[0]),
+                            String.format(java.util.Locale.ROOT, "%.3f", seen[1]), at[2] - at[1], at[3] - at[2]);
                     helper.assertTrue(regions.splits() == 1 && regions.regions().size() == 1
                                     && regions.regionAt(border + 1, y + 1, z + 1) == null,
                             "split into the player's tile alone; the far tile dropped: "

@@ -9,6 +9,8 @@
 // Edited by Claude: stand-ins, fixed points that keep tiles alive as players do (GreedyFluids M8c c4).
 // Edited by Claude: a tile whose values run away loses its saves and is built again at once, fresh; only a running
 // region's frame is read (2026-11-21).
+// Edited by Claude: a merge of tiles that all opened fresh within a minute is built fresh, at the merged estimate
+// (M8e4, decision 63).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -95,8 +97,10 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  *       {@code airflowMergeSettleSeconds} with every tile running, and a merged region splits into the tiles still
  *       kept once its box hasn't been chosen for as long. Either way the regions running ask for a save, the new
  *       ones are built from it (heat kept, motion from still) while the old keep running, and they swap when the new
- *       are running ({@link Transition}). Edits and sources reach both meanwhile. A merged region counts as its tiles
- *       toward the cap, keeps its tiles' keys, and retires whole.</li>
+ *       are running ({@link Transition}). A merge whose tiles all opened fresh within a minute is built fresh instead,
+ *       without the save, at the merged estimate (M8e4, decision 63; {@link AirflowRegionModel#freshMerge}): each
+ *       tile alone took its borders as insulated. Edits and sources reach both meanwhile. A merged region counts
+ *       as its tiles toward the cap, keeps its tiles' keys, and retires whole.</li>
  *   <li><b>Saving (M7d d2):</b> a running region saves its temperatures into its chunks ({@link AirflowChunkData})
  *       every {@link #SAVE_TICKS}, when it retires and when the server stops; a region is built from what its
  *       chunks hold, decayed toward the background ({@link AirflowSaved}). A save that arrives after its chunk
@@ -184,6 +188,13 @@ public final class AirflowRegions implements AirflowSections.Listener {
          * running, so only a runaway soon after a fresh build backs off.
          */
         private boolean freshRebuild;
+        /**
+         * M8e4 (decision 63): the game tick it last opened fresh (built with the dynamic start on from nothing saved, a
+         * save with under 1 % left, or as a fresh merge, which keeps its tiles' earliest), or -1; and whether its last
+         * build was a fresh merge's, without the save.
+         */
+        private long freshSince = -1;
+        private boolean freshMerge;
 
         private Region(int id, int x0, int y0, int z0, int tx, int ty, int tz) {
             this.id = id;
@@ -250,6 +261,16 @@ public final class AirflowRegions implements AirflowSections.Listener {
         /** Its slot on the air thread, or null while its sections are being read. */
         public AirflowRuntime.Slot slot() {
             return slot;
+        }
+
+        /** M8e4: the game tick it last opened fresh, or -1 (decision 63). */
+        public long freshSince() {
+            return freshSince;
+        }
+
+        /** M8e4: whether it was built as a fresh merge, without the save, at the merged estimate (decision 63). */
+        public boolean freshMerge() {
+            return freshMerge;
         }
 
         /** Whether a player was in its tile at the last match. */
@@ -321,7 +342,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
     private final Map<BoxKey, Long> chosenSince = new HashMap<>();
     private AirflowMerge.Mode mergeMode;
     private double mergeSettle = Double.NaN;
-    private long merges, splits, transitionsAbandoned;
+    private long merges, splits, transitionsAbandoned, freshMerges;
 
     /** A region's slot and origin, as a neighbour's borders read it (M8b5b). */
     private record Live(AirflowRuntime.Slot slot, int x0, int y0, int z0) {
@@ -336,16 +357,19 @@ public final class AirflowRegions implements AirflowSections.Listener {
 
     /**
      * A merge or split under way (M8b5b): the regions running now ({@code from}, which asked for a save at
-     * {@code started}) and the ones that replace them once those are written and the new ones run ({@code to}).
+     * {@code started}) and the ones that replace them once those are written and the new ones run ({@code to});
+     * {@code merge}: a merge, not a split (M8e4).
      */
     private static final class Transition {
         final List<Region> from, to;
         final long started;
+        final boolean merge;
 
-        Transition(List<Region> from, List<Region> to, long started) {
+        Transition(List<Region> from, List<Region> to, long started, boolean merge) {
             this.from = from;
             this.to = to;
             this.started = started;
+            this.merge = merge;
         }
     }
 
@@ -485,6 +509,11 @@ public final class AirflowRegions implements AirflowSections.Listener {
 
     public long transitionsAbandoned() {
         return transitionsAbandoned;
+    }
+
+    /** M8e4: merges swapped in that were built fresh, at the merged estimate, their tiles all fresh (decision 63). */
+    public long freshMerges() {
+        return freshMerges;
     }
 
     public int transitionsNow() {
@@ -979,7 +1008,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
                 List<Region> from = mergeable(box);
                 if (from != null) {
                     Region to = box(box.x0(), box.y0(), box.z0(), box.tx(), box.ty(), box.tz());
-                    start(from, List.of(to), now);
+                    start(from, List.of(to), now, true);
                     merges++;
                 }
             }
@@ -1089,13 +1118,13 @@ public final class AirflowRegions implements AirflowSections.Listener {
                 }
             }
         }
-        start(List.of(r), to, now);
+        start(List.of(r), to, now, false);
         splits++;
     }
 
-    /** Begins replacing {@code from} with {@code to}: the regions running now ask for a save. */
-    private void start(List<Region> from, List<Region> to, long now) {
-        Transition t = new Transition(from, to, now);
+    /** Begins replacing {@code from} with {@code to} (a merge, or a split): the regions running now ask for a save. */
+    private void start(List<Region> from, List<Region> to, long now, boolean merge) {
+        Transition t = new Transition(from, to, now, merge);
         for (Region f : from) {
             f.transition = t;
             f.slot.requestSave();
@@ -1105,9 +1134,10 @@ public final class AirflowRegions implements AirflowSections.Listener {
 
     /**
      * M8b5b: moves each merge or split on: once the regions running now have written a save asked for at its start,
-     * builds the new ones (from that save, as a tile reopening is); once they run, swaps them in. Gives up (the regions
-     * running now carry on) when one of those stops running, a new one fails, or it takes longer than
-     * {@link #TRANSITION_TIMEOUT_TICKS}.
+     * builds the new ones (from that save, as a tile reopening is; M8e4: fresh, without it, for a merge of tiles that
+     * all opened fresh within {@link AirflowRegionModel#FRESH_MERGE_TICKS}); once they run, swaps them in.
+     * Gives up (the regions running now carry on) when one of those stops running, a new one fails, or it takes
+     * longer than {@link #TRANSITION_TIMEOUT_TICKS}.
      */
     private void advanceTransitions(long now) {
         for (Transition t : List.copyOf(transitions)) {
@@ -1128,7 +1158,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
                 if (n.slot == null) {
                     running = false;
                     if (ready(n)) {
-                        n.slot = runtime.create(factory(n));
+                        n.slot = runtime.create(factory(n, t.merge ? freshMerge(t.from, now) : -1));
                         n.built = now;
                     }
                 } else if (n.slot.status() == AirflowRuntime.Status.FAILED) {
@@ -1143,6 +1173,18 @@ public final class AirflowRegions implements AirflowSections.Listener {
                 swap(t);
             }
         }
+    }
+
+    /**
+     * M8e4: the tick a merge of {@code from} built at {@code now} opened fresh, if it is built fresh (decision 63);
+     * else -1.
+     */
+    private static long freshMerge(List<Region> from, long now) {
+        long[] since = new long[from.size()];
+        for (int i = 0; i < since.length; i++) {
+            since[i] = from.get(i).freshSince;
+        }
+        return AirflowRegionModel.freshMerge(since, now);
     }
 
     /** Gives up a merge or split: the new regions go, the ones running now carry on. */
@@ -1180,6 +1222,9 @@ public final class AirflowRegions implements AirflowSections.Listener {
             retire(f);
         }
         for (Region n : t.to) {
+            if (n.freshMerge) {
+                freshMerges++;
+            }
             n.owner = owner;
             n.lastOccupied = last;
             n.wanted = true; // until the next match says otherwise, so no grace starts in between
@@ -1459,6 +1504,15 @@ public final class AirflowRegions implements AirflowSections.Listener {
 
     /** Gathers what the region is built from (server thread) into a factory run on the air thread. */
     private AirflowRuntime.Factory factory(Region r) {
+        return factory(r, -1);
+    }
+
+    /**
+     * As above; {@code freshMergeSince} (M8e4, decision 63): for a merge built fresh, without its tiles' save, the tick
+     * they opened fresh ({@link #freshMerge}), else -1.
+     */
+    private AirflowRuntime.Factory factory(Region r, long freshMergeSince) {
+        boolean freshMerge = freshMergeSince >= 0 && AirflowCells.table().dynamicStart();
         AirflowSections.Codes[] codes = new AirflowSections.Codes[r.sections.length];
         AirflowSaved.Section[] saved = new AirflowSaved.Section[r.sections.length];
         boolean any = false;
@@ -1467,7 +1521,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
         r.driven.clear();
         for (int i = 0; i < codes.length; i++) {
             codes[i] = sections.codes(r.sections[i]);
-            saved[i] = savedSection(r.sections[i]);
+            saved[i] = freshMerge ? null : savedSection(r.sections[i]);
             any |= saved[i] != null;
             AirflowSections.Sources src = sections.sources(r.sections[i]);
             for (int s = 0; s < src.positions().length; s++) {
@@ -1501,10 +1555,15 @@ public final class AirflowRegions implements AirflowSections.Listener {
         if (any) {
             restores++;
         }
+        AirflowCells.Table table = AirflowCells.table();
+        long now = level.getGameTime();
+        boolean fresh = AirflowRegionModel.restoreWeight(any ? saved : null, now) >= AirflowRegionModel.FRESH_WEIGHT;
+        r.freshMerge = freshMerge;
+        r.freshSince = !table.dynamicStart() ? -1 : freshMerge ? freshMergeSince : fresh ? now : -1;
         AirflowRegionModel.Spec spec = new AirflowRegionModel.Spec(r.x0, r.y0, r.z0, r.nx, r.ny, r.nz, codes,
-                AirflowCells.table(), lattice[0], w[0], w[1], cells.stream().mapToInt(Integer::intValue).toArray(),
+                table, lattice[0], w[0], w[1], cells.stream().mapToInt(Integer::intValue).toArray(),
                 watts.stream().mapToDouble(Double::doubleValue).toArray(),
-                limits.stream().mapToDouble(Double::doubleValue).toArray(), any ? saved : null, level.getGameTime(),
+                limits.stream().mapToDouble(Double::doubleValue).toArray(), any ? saved : null, now,
                 lattice, tops, WeatherConfig.airflowHeatDiffusivity(), WeatherConfig.airflowSourceVelocityRadius());
         r.spec = spec;
         if (recorder != null) {

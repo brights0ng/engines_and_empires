@@ -3,6 +3,7 @@
 // regions; M8c c4: stand-ins).
 // Edited by Claude: the status line counts fresh rebuilds after a runaway (2026-11-21).
 // Edited by Claude: hottest, the hottest separate spots of air in a region (M8e4).
+// Edited by Claude: the merge line counts merges at the merged estimate (M8e4, decision 63).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.nio.file.Path;
@@ -148,10 +149,10 @@ public final class AirflowCommand {
             }
         }
         return String.format(Locale.ROOT,
-                "Merged regions (M1): %s, settle %.1f s; %d now (%d tiles); %d merges and %d splits so far, %d under "
-                        + "way, %d given up",
-                r.mergeMode(), r.mergeSettleSeconds(), merged, tiles, r.merges(), r.splits(), r.transitionsNow(),
-                r.transitionsAbandoned());
+                "Merged regions (M1): %s, settle %.1f s; %d now (%d tiles); %d merges (%d at the merged estimate) and "
+                        + "%d splits so far, %d under way, %d given up",
+                r.mergeMode(), r.mergeSettleSeconds(), merged, tiles, r.merges(), r.freshMerges(), r.splits(),
+                r.transitionsNow(), r.transitionsAbandoned());
     }
 
     static String regionLine(AirflowRegions.Region g, long now) {

@@ -7,6 +7,7 @@
 // Edited by Claude: problem(), temperatures out of AirflowPlausibility's band as well as non-finite values (2026-11-21).
 // Edited by Claude: the fixed-wall surface is no longer a setting (M8e4).
 // Edited by Claude: the dynamic start's note, lava on a horizon (M8e4, decision 62).
+// Edited by Claude: the save's weight and the fresh-merge rule for the region manager (M8e4, decision 63).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -57,8 +58,12 @@ import dev.brights0ng.greedyfluids.solve.SteadyHeat3D;
  *       enclosure test) tied to the weather) before its first frame: all the way when built
  *       fresh, by 1 − e^(−Δt/τ) when restored from a save Δt ticks old, so a save left alone decays toward the estimate
  *       rather than the background; skipped when that weight is under {@link #MIN_START_WEIGHT} (merges, splits and
- *       quick reopens, all through a save). Thermostats count at their duty cycle: a heater whose air the estimate
- *       takes past its limit has its power scaled so the air sits at it (up to {@link #DUTY_PASSES} passes).
+ *       quick reopens, all through a save). A merge whose tiles all opened fresh (each at a weight of at least
+ *       {@link #FRESH_WEIGHT}) within {@link #FRESH_MERGE_TICKS} is built fresh instead, without the save, so it
+ *       takes the merged estimate in full ({@link #freshMerge}; M8e4, decision 63): each tile's own estimate took its
+ *       borders as insulated. Not by weighting its save: the estimate is added to a cold start, so a state that holds
+ *       each tile's rise already would get it twice. Thermostats count at their duty cycle: a heater whose air the
+ *       estimate takes past its limit has its power scaled so the air sits at it (up to {@link #DUTY_PASSES} passes).
  *       EXCHANGE faces are insulated in the estimate (no neighbour's frame is read before the first step).</li>
  *   <li><b>Borders (M8b, B2):</b> with column tops, the tile's enclosed cut cells are EXCHANGE ({@link AirflowBorders}),
  *       set before the region is built and changed when a weather brings new tops. Before each step their far side
@@ -75,6 +80,16 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
     static final double HYSTERESIS = 1;
     /** The dynamic start's smallest weight worth a solve: a save about 12 s old (M8e e3). */
     static final double MIN_START_WEIGHT = 0.01;
+    /**
+     * The weight at which a region counts as opened fresh (M8e4, decision 63): nothing saved, or a save so old (about
+     * 4.6 τ) that under 1 % of it is left.
+     */
+    static final double FRESH_WEIGHT = 1 - MIN_START_WEIGHT;
+    /**
+     * How soon after its tiles opened fresh a merge is still built fresh, ticks (M8e4, decision 63: 60 s; Bright,
+     * 2026-12-01).
+     */
+    static final long FRESH_MERGE_TICKS = 1200;
     /** How many times the dynamic start re-solves with thermostats scaled to their duty cycle (M8e e3). */
     static final int DUTY_PASSES = 3;
     /** How far past its limit, C, a thermostat's estimated air must be for its duty cycle to be scaled. */
@@ -257,18 +272,9 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
         if (!spec.table().dynamicStart()) {
             return;
         }
-        double weight = 1;
-        if (restored) {
-            long saved = Long.MIN_VALUE;
-            for (AirflowSaved.Section s : spec.saved()) {
-                if (s != null) {
-                    saved = Math.max(saved, s.tick());
-                }
-            }
-            weight = -Math.expm1(-Math.max(0, spec.now() - saved) / AirflowSaved.TAU_TICKS);
-            if (weight < MIN_START_WEIGHT) {
-                return;
-            }
+        double weight = restored ? restoreWeight(spec.saved(), spec.now()) : 1;
+        if (weight < MIN_START_WEIGHT) {
+            return;
         }
         Map<Integer, Double> duty = new HashMap<>();
         double[] watts = startWatts(duty);
@@ -288,6 +294,42 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
         startWeight = weight;
         startIterations = iterations;
         startMs = ms;
+    }
+
+    /**
+     * The dynamic start's weight for a region built at game tick {@code now} from {@code saved} (null, or no section
+     * saved: 1): 1 − e^(−Δt/τ), Δt from its newest saved section (M8e e3; M8e4: the region manager reads it on the
+     * server thread to tell which regions opened fresh).
+     */
+    static double restoreWeight(AirflowSaved.Section[] saved, long now) {
+        long newest = Long.MIN_VALUE;
+        if (saved != null) {
+            for (AirflowSaved.Section s : saved) {
+                if (s != null) {
+                    newest = Math.max(newest, s.tick());
+                }
+            }
+        }
+        return newest == Long.MIN_VALUE ? 1 : -Math.expm1(-Math.max(0, now - newest) / AirflowSaved.TAU_TICKS);
+    }
+
+    /**
+     * M8e4 (decision 63): whether a merge built at game tick {@code now}, from regions that last opened fresh at
+     * {@code freshSince} (game ticks; negative: not fresh), is built fresh: every one fresh, the earliest within
+     * {@link #FRESH_MERGE_TICKS}. Returns that earliest tick (the merged region's own), or -1.
+     */
+    static long freshMerge(long[] freshSince, long now) {
+        if (freshSince.length == 0) {
+            return -1;
+        }
+        long earliest = Long.MAX_VALUE;
+        for (long t : freshSince) {
+            if (t < 0) {
+                return -1;
+            }
+            earliest = Math.min(earliest, t);
+        }
+        return now - earliest <= FRESH_MERGE_TICKS ? earliest : -1;
     }
 
     /**
