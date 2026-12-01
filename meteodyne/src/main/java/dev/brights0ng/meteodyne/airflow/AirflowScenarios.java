@@ -2,7 +2,8 @@
 // the two bars the realistic surface film moved out of, re-centred; M8b4: a block broken beside lava, with its bar
 // under F1; M8b5a: a tall cave, whole and cut by a tile border; M8e: lava under each fixed-wall surface, and h's lava
 // bar re-centred on the adopted one; M8e e3b: the dynamic start's calibration; M8e e3c: the dynamic start in the
-// region's build; M8e4: l and m opt-in, l over keep-fine radii only).
+// region's build; M8e4: l and m opt-in, l over keep-fine radii only; lava on a horizon, so m's lava references and
+// n's bar are the full solver at the horizon).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -711,14 +712,6 @@ public final class AirflowScenarios {
 
     /** m's effective diffusivities, m²/s. */
     private static final double[] M_KAPPAS = {0.1, 0.2, 0.5, 1, 2};
-    /** m's store capacity scale for steady references: the same steady state, reached far sooner. */
-    private static final double M_LIGHT = 1e-4;
-    /**
-     * How long a steady reference runs, s, sampled at the last three multiples of {@link #M_DRIFT} s and extrapolated
-     * from them: even with light stores a cave's own air settles over hours (11 × 6 × 11 at about 1 h, 16 × 30 × 16 at
-     * about 3 h): at 1 h the first run was still climbing 40 °C in its last 10 min.
-     */
-    private static final double M_STEADY = 21_600, M_DRIFT = 3600;
     /** How long the full solver runs from a start before it is compared, s (Bright's bar: 2 min). */
     private static final double M_AFTER = 120;
     /** Bright's bar: the estimate's enclosed mean and store mean within this share of the reference's rise. */
@@ -727,10 +720,10 @@ public final class AirflowScenarios {
     private static final double M_TIE = 0.1;
 
     /**
-     * One of m's cases: its scene, outside air and wind; {@code fixed}: heated by lava (the reference is the steady
-     * state) or else by block sources (the reference is the full solver at the horizon from cold); {@code enclosed}: the
-     * ±15 % bar applies (open air is tied in the estimate, so only the 2-minute check does); the measured volume and a
-     * reader's cell, scene cells.
+     * One of m's cases: its scene, outside air and wind; {@code fixed}: heated by lava, else by block sources (since
+     * M8e4 both take the full solver at the horizon from cold as the reference, as both are estimated a horizon on);
+     * {@code enclosed}: the ±15 % bar applies (open air is tied in the estimate, so only the 2-minute check does); the
+     * measured volume and a reader's cell, scene cells.
      */
     private record MCase(String name, Supplier<AirflowScene> scene, AirflowScene.Outside outside, double wind,
                          boolean fixed, boolean enclosed, int[] volume, int[] reader) {
@@ -742,21 +735,6 @@ public final class AirflowScenarios {
             int[] v = c.volume(), r = c.reader();
             return new MReading(run.meanOffset(v[0], v[1], v[2], v[3], v[4], v[5]), run.offset(r[0], r[1], r[2]),
                     storeOffset(run.model.region(), v));
-        }
-
-        /** Each value's limit from three equally spaced samples, by Aitken's Δ² (the last sample where it can't). */
-        static MReading limit(MReading a, MReading b, MReading c) {
-            return new MReading(aitken(a.mean, b.mean, c.mean), aitken(a.reader, b.reader, c.reader),
-                    aitken(a.stores, b.stores, c.stores));
-        }
-
-        private static double aitken(double a, double b, double c) {
-            double d1 = b - a, d2 = c - b, den = d2 - d1;
-            // a geometric approach: steps of one sign, shrinking
-            if (!(Math.abs(d2) < Math.abs(d1)) || d1 * d2 <= 0 || den == 0) {
-                return c;
-            }
-            return c - d2 * d2 / den;
         }
     }
 
@@ -803,12 +781,11 @@ public final class AirflowScenarios {
     };
 
     /**
-     * m (GreedyFluids M8e e3b; Bright 2026-11-20, decisions 53–55): calibrates the dynamic start's effective
-     * diffusivity. For each case:
+     * m (GreedyFluids M8e e3b; Bright 2026-11-20, decisions 53–55; M8e4, decision 62): calibrates the dynamic start's
+     * effective diffusivity. For each case:
      * <ul>
-     *   <li><b>reference:</b> lava cases, the full solver with its stores' capacities × {@link #M_LIGHT} for
-     *       {@link #M_STEADY} s (a steady state does not depend on capacities), its drift over the last
-     *       {@link #M_DRIFT} s logged; source cases, the full solver from cold for the horizon (1,200 s), and
+     *   <li><b>reference:</b> the full solver from cold for the horizon (1,200 s; lava's and the sources' alike since
+     *       M8e4, which took lava off steady state and with it e3b's six-hour light-store references), and
      *       {@link #M_AFTER} s more for the 2-minute target;</li>
      *   <li><b>cold:</b> the full solver from cold for {@link #M_AFTER} s (what a reader sees today);</li>
      *   <li><b>each κ:</b> the estimate (its readings, iterations and time), then the full solver from it for
@@ -834,30 +811,15 @@ public final class AirflowScenarios {
 
     private static void mCase(MCase c, List<String> failures) {
         double horizon = SteadyHeat3D.DEFAULT_HORIZON;
-        // the reference
+        // the reference: the full solver from cold over the horizon (lava and sources alike, M8e4)
         AirflowScene.Run ref = c.scene().get().build(c.outside(), c.wind(), 0);
-        MReading atEstimate, target;
-        AirflowScene.Report report = new AirflowScene.Report("m " + c.name());
-        if (c.fixed()) {
-            ref.model.region().mesh().solver().wallStore().scaleCapacitiesForTesting(M_LIGHT);
-            ref.until(M_STEADY - 2 * M_DRIFT);
-            MReading first = MReading.of(ref, c);
-            ref.until(M_STEADY - M_DRIFT);
-            MReading second = MReading.of(ref, c);
-            ref.until(M_STEADY);
-            MReading last = MReading.of(ref, c);
-            atEstimate = target = MReading.limit(first, second, last);
-            report.add("ref t21600 mean", last.mean()).add("drift over last hour", last.mean() - second.mean())
-                    .add("steady mean", target.mean()).add("reader", target.reader()).add("stores", target.stores())
-                    .add("stores t21600", last.stores());
-        } else {
-            ref.until(horizon);
-            atEstimate = MReading.of(ref, c);
-            ref.until(horizon + M_AFTER);
-            target = MReading.of(ref, c);
-            report.add("ref t1200 mean", atEstimate.mean()).add("reader", atEstimate.reader())
-                    .add("stores", atEstimate.stores()).add("t1320 mean", target.mean()).add("reader", target.reader());
-        }
+        AirflowScene.Report report = new AirflowScene.Report("m " + c.name() + (c.fixed() ? " (lava)" : " (sources)"));
+        ref.until(horizon);
+        MReading atEstimate = MReading.of(ref, c);
+        ref.until(horizon + M_AFTER);
+        MReading target = MReading.of(ref, c);
+        report.add("ref t1200 mean", atEstimate.mean()).add("reader", atEstimate.reader())
+                .add("stores", atEstimate.stores()).add("t1320 mean", target.mean()).add("reader", target.reader());
         report.log(ref);
         // from cold, as today
         AirflowScene.Run cold = c.scene().get().build(c.outside(), c.wind(), 0);
@@ -893,10 +855,12 @@ public final class AirflowScenarios {
     }
 
     /**
-     * n (GreedyFluids M8e e3c; Bright, decisions 48–49, 53–56): the dynamic start in the region's build, on m's closed
-     * cave with a 3 × 3 lava pool (its steady state about 648 °C over the background):
+     * n (GreedyFluids M8e e3c; Bright, decisions 48–49, 53–56, 62): the dynamic start in the region's build, on m's
+     * closed cave with a 3 × 3 lava pool:
      * <ul>
-     *   <li>with the dynamic start on, the cave opens near its steady state (weight 1); off, at its background;</li>
+     *   <li>with the dynamic start on, the cave opens where the full solver from cold is after the horizon, its mean
+     *       within ±15 % of that (decision 54's bar; M8e4: lava a horizon on rather than at steady state, about 648 °C
+     *       over the background); off, at its background;</li>
      *   <li>a save made after 2 min from cold and reopened one τ (24,000 ticks) later lands at estimate + (saved −
      *       estimate)·e^(−1), within 5 % of the gap (decision 49);</li>
      *   <li>one reopened 100 ticks later (weight under 1 %) is left as saved.</li>
@@ -913,8 +877,13 @@ public final class AirflowScenarios {
         AirflowScene.Report report = new AirflowScene.Report("n dynamic start, closed lava cave");
         report.add("opens at", est).add("weight", hot.model.startWeight()).add("iterations", hot.model.startIterations())
                 .add("estimate ms", hot.model.startMs()).add("off, opens at", start);
+        AirflowScene.Run full = cave.get().build(K_BACKGROUND, 0, 0);
+        full.until(SteadyHeat3D.DEFAULT_HORIZON);
+        double day = full.meanOffset(v[0], v[1], v[2], v[3], v[4], v[5]);
+        report.add("full solver at the horizon", day);
         helper.assertTrue(hot.model.startWeight() == 1, "n. a fresh tile takes the whole estimate: " + hot.model.startWeight());
-        helper.assertTrue(est > 500 && est < 800, "n. the cave opens near its steady state (about 648 over): " + est);
+        helper.assertTrue(day > 10 && Math.abs(est / day - 1) <= M_SHARE,
+                "n. the cave opens where the full solver is after an in-game day: " + est + " against " + day);
         helper.assertTrue(Math.abs(start) < 5 && cold.model.startWeight() == 0, "n. off, it opens at its background: " + start);
 
         cold.until(120);
