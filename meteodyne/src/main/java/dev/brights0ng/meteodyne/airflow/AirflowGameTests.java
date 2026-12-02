@@ -8,6 +8,7 @@
 // Edited by Claude: a save that ran away heals when its tile is loaded (2026-11-21).
 // Edited by Claude: the cut room's merge, its tiles fresh, is built fresh at the merged estimate (M8e4, decision 63).
 // Edited by Claude: that test tolerates other tests' heat sources in its tile, and says where the worst cell is (M8e4).
+// Edited by Claude: over the budget a region's steps hold its flow, and it knows its keeper (M8f f2).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.io.IOException;
@@ -391,6 +392,84 @@ public final class AirflowGameTests {
                     cleanup.run();
                     helper.assertFalse(runtime.alive(), "stopping joins the air thread");
                     helper.assertTrue(regions.regions().isEmpty(), "stopping retires the regions");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * M8f f2 (decisions 67, 71): a region knows who keeps it, and over the air thread's budget its steps hold the
+     * flow. A region manager of its own with one fixed anchor; once the region has stepped and its demand is known,
+     * the budget is set to a third of it: the region is limited and the budget holds some of its steps (heat only),
+     * which the region's own count of held steps includes.
+     */
+    @GameTest(template = GameTestStructures.EMPTY, batch = "airflow_budget", timeoutTicks = 40_000)
+    public static void overTheBudgetARegionHoldsItsFlow(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos anchor = helper.absolutePos(new BlockPos(1, 2, 1));
+        AirflowRegions regions = new AirflowRegions(level);
+        regions.alignForTests(helper.absolutePos(BlockPos.ZERO));
+        regions.neighbourTiles(AirflowNeighbourTiles.Mode.OFF, 0);
+        int[] o = regions.tileOf(anchor.getX() + 0.5, anchor.getY() + 0.5, anchor.getZ() + 0.5);
+        List<long[]> forced = new ArrayList<>();
+        for (int cx = o[0] >> 4; cx < (o[0] + AirflowRegions.WX) >> 4; cx++) {
+            for (int cz = o[2] >> 4; cz < (o[2] + AirflowRegions.WZ) >> 4; cz++) {
+                if (level.setChunkForced(cx, cz, true)) {
+                    forced.add(new long[] {cx, cz});
+                }
+            }
+        }
+        boolean opened = AirflowSections.get(level) == null;
+        regions.anchors(l -> List.of(Vec3.atCenterOf(anchor)));
+        regions.start();
+        boolean[] stopped = {false};
+        long[] before = new long[2]; // the region's held steps and the budget's holds when the budget was set
+        Runnable cleanup = () -> {
+            stopped[0] = true;
+            regions.stop();
+            for (long[] c : forced) {
+                level.setChunkForced((int) c[0], (int) c[1], false);
+            }
+            if (opened) {
+                AirflowSections.close(level);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!stopped[0]) {
+                regions.tick();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowRegions.Region r = regions.regionAt(anchor.getX(), anchor.getY(), anchor.getZ());
+                    helper.assertTrue(r != null && r.slot() != null && r.slot().steps() >= 10 && r.slot().demand() > 0,
+                            "waiting for the region to step and its demand to be known");
+                })
+                .thenExecute(() -> {
+                    AirflowRuntime.Slot s = regions.regions().get(0).slot();
+                    helper.assertTrue(java.util.Arrays.equals(s.owners(), new java.util.UUID[] {new java.util.UUID(0L, 0L)}),
+                            "the anchor keeps its region: " + java.util.Arrays.toString(s.owners()));
+                    before[0] = s.counters().held();
+                    before[1] = s.forced();
+                    regions.budgetForTests(s.demand() / 3);
+                })
+                .thenWaitUntil(() -> {
+                    AirflowRuntime.Slot s = regions.regions().get(0).slot();
+                    helper.assertTrue(s.limited() && s.forced() - before[1] >= 3,
+                            "waiting for the budget to hold steps: " + s.forced() + " so far");
+                })
+                .thenExecute(() -> {
+                    AirflowRuntime.Slot s = regions.regions().get(0).slot();
+                    helper.assertTrue(s.status() == AirflowRuntime.Status.RUNNING && s.failures() == 0,
+                            "running: " + s.failure());
+                    // read off the air thread: a hold may be counted before its step's counters are published
+                    helper.assertTrue(s.counters().held() - before[0] >= s.forced() - before[1] - 1,
+                            "the budget's holds are the region's own held steps: " + (s.counters().held() - before[0])
+                                    + " held, " + (s.forced() - before[1]) + " by the budget");
+                    helper.assertTrue(s.allowance() < s.demand(), "allowed less than it wants: " + s.allowance()
+                            + " of " + s.demand());
+                    AirflowRuntime runtime = regions.runtime();
+                    cleanup.run();
+                    helper.assertFalse(runtime.alive(), "stopping joins the air thread");
                 })
                 .thenSucceed();
     }

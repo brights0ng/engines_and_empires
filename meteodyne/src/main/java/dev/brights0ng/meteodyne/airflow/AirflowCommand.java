@@ -3,6 +3,7 @@
 // regions; M8c c4: stand-ins).
 // Edited by Claude: the status line counts fresh rebuilds after a runaway (2026-11-21).
 // Edited by Claude: hottest, the hottest separate spots of air in a region (M8e4).
+// Edited by Claude: the air thread's budget, and each region's demand, allowance and forced holds (M8f f2).
 // Edited by Claude: the merge line counts merges at the merged estimate (M8e4, decision 63).
 package dev.brights0ng.meteodyne.airflow;
 
@@ -112,10 +113,20 @@ public final class AirflowCommand {
         reply(source, neighbourLine(r));
         reply(source, mergeLine(r));
         reply(source, standInLine(r));
+        reply(source, budgetLine(r.runtime()));
         for (AirflowRegions.Region g : r.regions()) {
             reply(source, regionLine(g, now));
         }
         return 1;
+    }
+
+    /** M8f f2: the air thread's budget, and whether the regions want more than it. */
+    static String budgetLine(AirflowRuntime runtime) {
+        double b = runtime.budget();
+        return Double.isInfinite(b) ? "Budget: none"
+                : String.format(Locale.ROOT, "Budget: %.0f %% of a core; %s", 100 * b,
+                        runtime.overBudget() ? "OVER: the costliest players' tiles hold their air's motion for some steps"
+                                : "within it");
     }
 
     /** M8b b4: the secondaries now and so far, and what would run at each reported threshold. */
@@ -168,12 +179,17 @@ public final class AirflowCommand {
         String age = f == null ? "no frame" : String.format(Locale.ROOT, "frame %.1f s old",
                 (now - f.tick()) * AirflowRuntime.TICK_SECONDS);
         AirflowRuntime.Counters c = slot.counters();
+        String share = slot.limited() // M8f f2
+                ? String.format(Locale.ROOT, "; LIMITED to %.1f %% of a core (wants %.1f %%), %d steps held by the budget",
+                        100 * slot.allowance(), 100 * slot.demand(), slot.forced())
+                : String.format(Locale.ROOT, "; wants %.1f %% of a core%s", 100 * slot.demand(),
+                        slot.forced() > 0 ? ", " + slot.forced() + " steps held by the budget so far" : "");
         return String.format(Locale.ROOT,
                 "%s %s: %d boxes, %.1f ms/step, lag %.1f s, queue %d, %s; %d steps, %d drops, %d failures, "
-                        + "%d desyncs; %d edits, %d toggles, %.0f W; %.0f kJ out across borders%s",
+                        + "%d desyncs; %d edits, %d toggles, %.0f W; %.0f kJ out across borders%s%s",
                 bounds, slot.status(), slot.boxes(), slot.stepMs(), slot.lag(), slot.queued(), age, slot.steps(),
                 slot.drops(), slot.failures(), c.desyncs(), c.edits(), c.toggles(), c.watts(), c.exchangedJ() / 1e3,
-                slot.failure() == null ? "" : "; last failure: " + slot.failure());
+                share, slot.failure() == null ? "" : "; last failure: " + slot.failure());
     }
 
     /** M8c c4: the stand-ins and where each stands. */

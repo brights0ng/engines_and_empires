@@ -7,6 +7,7 @@
 // Edited by Claude: problem(), temperatures out of AirflowPlausibility's band as well as non-finite values (2026-11-21).
 // Edited by Claude: the fixed-wall surface is no longer a setting (M8e4).
 // Edited by Claude: the dynamic start's note, lava on a horizon (M8e4, decision 62).
+// Edited by Claude: holdNextStep, the air thread's forced hold over budget (M8f f2, decision 71).
 // Edited by Claude: the save's weight and the fresh-merge rule for the region manager (M8e4, decision 63).
 package dev.brights0ng.meteodyne.airflow;
 
@@ -759,6 +760,11 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
                 distribute();
             }
         }
+    }
+
+    @Override
+    public void holdNextStep() {
+        region.mesh().holdNextStep();
     }
 
     @Override

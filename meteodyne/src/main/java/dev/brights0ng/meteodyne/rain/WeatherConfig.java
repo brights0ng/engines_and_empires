@@ -3,6 +3,7 @@
 // Updated by Claude: [heat] airflowMergeTiles and airflowMergeSettleSeconds, tiles run as one region (GreedyFluids M8b5b).
 // Updated by Claude: [seasons] obliquity and sunLatitude, the sun's strength through the year.
 // Updated by Claude: [heat] airflow speed limit and tile cap (GreedyFluids M7e).
+// Updated by Claude: [heat] airflowBudget, the air thread's share of a core over budget (GreedyFluids M8f f2).
 // Updated by Claude: [heat] airflow stone conductivity and heat capacity, and heat diffusivity (GreedyFluids M7f).
 // Updated by Claude: [heat] airflowSourceVelocityRadius, how far from a heat source the air's motion is always resolved
 // (GreedyFluids M8c c3).
@@ -415,6 +416,13 @@ public final class WeatherConfig {
                     "longest close early; a tile with a player in it always runs.")
             .defineInRange("airflowTileCap", 12, 1, 1024);
 
+    public static final ModConfigSpec.DoubleValue AIRFLOW_BUDGET = BUILDER
+            .comment("AIRFLOW: the share of one CPU core the air thread's tiles may use, measured over the last seconds.",
+                    "Over it, each player's tiles share an equal slice (time a player doesn't use passes to the others),",
+                    "and a tile over its share holds its air's motion for some steps while its heat keeps stepping. 0:",
+                    "no limit.")
+            .defineInRange("airflowBudget", 0.5, 0.0, 64.0);
+
     public static final ModConfigSpec.EnumValue<dev.brights0ng.meteodyne.airflow.AirflowNeighbourTiles.Mode>
             AIRFLOW_NEIGHBOUR_TILES = BUILDER
             .comment("AIRFLOW: tiles that run beside a player's tile where the enclosed air the player stands in (a",
@@ -564,6 +572,11 @@ public final class WeatherConfig {
     /** AIRFLOW: the most tiles that run at once. */
     public static int airflowTileCap() {
         return SPEC.isLoaded() ? AIRFLOW_TILE_CAP.get() : 12;
+    }
+
+    /** AIRFLOW: the air thread's budget, share of one core (0: no limit; M8f f2). */
+    public static double airflowBudget() {
+        return SPEC.isLoaded() ? AIRFLOW_BUDGET.get() : 0.5;
     }
 
     /** AIRFLOW: whether tiles run beside players' where rooms cross borders (M8b b4). */
