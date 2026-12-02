@@ -5,7 +5,7 @@
 // end; M8e4: FILM and CONV gone with the surface choice, K0 and K3 for the keep-fine radius, OMEGA12 for the heat
 // sweeps' relaxation; M8f f0: step time by phase, and boxes and error by distance from players and stand-ins).
 // Edited by Claude (M8f f1: the far-tier levers FARR*, FARG*, FARF*, FARALL*, readers from the recording's bodies, and the
-// far tier's 30 s time-averaged error).
+// far tier's 30 s time-averaged error; the quiet-air floor FARQ*).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -67,6 +67,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  *   <li>FARG05, FARG10: the thermal gate 0.5 or 1 °C instead of 0.25;</li>
  *   <li>FARF2, FARF4: no box finer than 2 or 4 cells where the cells allow it;</li>
  *   <li>FARALL2, FARALL4: radius 0, gate 1 °C and the floor 2 or 4 together.</li>
+ *   <li>FARQ2, FARQ4: the floor 2 or 4 only in quiet far air (where velocity doesn't count under the gate);
+ *       FARQ2G10, FARQ4G10: the same with the far gate at 1 °C, which makes more air quiet.</li>
  * </ul>
  * With REF, the far tier's worst 30 s time-averaged error (mean, indoor mean; cells beyond 16 blocks at each window's
  * end) is reported beside the 10 s bins.
@@ -82,7 +84,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 class AirflowLeverReplayTest {
 
     enum Lever { DEFAULT, TWIN, BG, CG, CGS2, CGS4, CGS8, CGS12, CGS16, CGS24, GATE05, GATE10, EPSU1, EPSU2, HOLDFLOW,
-        K0, K3, OMEGA12, FARR4, FARR0, FARG05, FARG10, FARF2, FARF4, FARALL2, FARALL4, REFTWIN, REF }
+        K0, K3, OMEGA12, FARR4, FARR0, FARG05, FARG10, FARF2, FARF4, FARALL2, FARALL4, FARQ2, FARQ4, FARQ2G10, FARQ4G10,
+        REFTWIN, REF }
 
     /** M8f f1: the near tier's radius, blocks (decision 69). */
     static final double TIER_RADIUS = 16;
@@ -143,6 +146,10 @@ class AirflowLeverReplayTest {
             case FARF4 -> m.setFarTier(-1, Double.NaN, 4);
             case FARALL2 -> m.setFarTier(0, 1.0, 2);
             case FARALL4 -> m.setFarTier(0, 1.0, 4);
+            case FARQ2 -> m.setFarTier(-1, Double.NaN, 2, true);
+            case FARQ4 -> m.setFarTier(-1, Double.NaN, 4, true);
+            case FARQ2G10 -> m.setFarTier(-1, 1.0, 2, true);
+            case FARQ4G10 -> m.setFarTier(-1, 1.0, 4, true);
             case REF, REFTWIN -> {
                 m.setThermalVelocityGate(Double.NaN);
                 m.setVelocityHold(AirRegion.HOLD_REFRESH, 0, AirRegion.HOLD_WAKE);
