@@ -1,0 +1,80 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.brights0ng",
+    "module": "greedyfluids",
+    "version": "0.1.0-7f20b5f",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.2.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api"
+      },
+      "files": [
+        {
+          "name": "greedyfluids-0.1.0-7f20b5f.jar",
+          "url": "greedyfluids-0.1.0-7f20b5f.jar",
+          "size": 212082,
+          "sha512": "33563b873e45747d6f89832db1a57ed01c5619392f9c844b3c1672f898d2afd849bfea6df45b4a7eae99246467f67ce233ec975bb3b95af4ecf6d6f97cdebaab",
+          "sha256": "c32db7a153bbb138357a1140f398b79dd5249690ac3dd9d08fbcfab0b316c638",
+          "sha1": "9fdf2d56f94b67fc0c9c9581fcafedb50b925433",
+          "md5": "9f150f259f581ebfabdc248f40cdcc1c"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "greedyfluids-0.1.0-7f20b5f.jar",
+          "url": "greedyfluids-0.1.0-7f20b5f.jar",
+          "size": 212082,
+          "sha512": "33563b873e45747d6f89832db1a57ed01c5619392f9c844b3c1672f898d2afd849bfea6df45b4a7eae99246467f67ce233ec975bb3b95af4ecf6d6f97cdebaab",
+          "sha256": "c32db7a153bbb138357a1140f398b79dd5249690ac3dd9d08fbcfab0b316c638",
+          "sha1": "9fdf2d56f94b67fc0c9c9581fcafedb50b925433",
+          "md5": "9f150f259f581ebfabdc248f40cdcc1c"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "greedyfluids-0.1.0-7f20b5f-sources.jar",
+          "url": "greedyfluids-0.1.0-7f20b5f-sources.jar",
+          "size": 142974,
+          "sha512": "4495105230e1c1ae71d3d133a134c32b9c9f7799871ece05579cdd3393b3e610b8bca91dc4b098a79736fd5cb11756f1b8b5a30de4eb7eaaecdf206e02fe87d6",
+          "sha256": "19c159df36954c37b8f18786375c7d30e2ed050d81e1b291a07ff0d72d9eae13",
+          "sha1": "21cf6ca329c73dd45bb0d4e55bd42f2362f31415",
+          "md5": "8f50e044fa0fa08f1214f3d80f161189"
+        }
+      ]
+    }
+  ]
+}
