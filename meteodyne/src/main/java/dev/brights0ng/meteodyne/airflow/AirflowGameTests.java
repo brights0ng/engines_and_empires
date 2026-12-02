@@ -400,7 +400,7 @@ public final class AirflowGameTests {
      * M8f f2 (decisions 67, 71): a region knows who keeps it, and over the air thread's budget its steps hold the
      * flow. A region manager of its own with one fixed anchor; once the region has stepped and its demand is known,
      * the budget is set to a third of it: the region is limited and the budget holds some of its steps (heat only),
-     * which the region's own count of held steps includes.
+     * which the region's own count of held steps includes. M8f f3: the region is built with the config's tiers.
      */
     @GameTest(template = GameTestStructures.EMPTY, batch = "airflow_budget", timeoutTicks = 40_000)
     public static void overTheBudgetARegionHoldsItsFlow(GameTestHelper helper) {
@@ -448,6 +448,11 @@ public final class AirflowGameTests {
                     AirflowRuntime.Slot s = regions.regions().get(0).slot();
                     helper.assertTrue(java.util.Arrays.equals(s.owners(), new java.util.UUID[] {new java.util.UUID(0L, 0L)}),
                             "the anchor keeps its region: " + java.util.Arrays.toString(s.owners()));
+                    AirflowRegionModel.Spec spec = regions.regions().get(0).spec();
+                    helper.assertTrue(spec.nearRadius() == WeatherConfig.airflowNearRadius() && spec.nearRadius() > 0
+                                    && spec.farGate() == WeatherConfig.airflowFarGate(),
+                            "built with [heat] airflowNearRadius and airflowFarGate: " + spec.nearRadius() + " m, "
+                                    + spec.farGate() + " C");
                     before[0] = s.counters().held();
                     before[1] = s.forced();
                     regions.budgetForTests(s.demand() / 3);

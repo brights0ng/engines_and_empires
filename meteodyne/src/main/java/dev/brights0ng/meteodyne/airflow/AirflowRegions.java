@@ -268,6 +268,11 @@ public final class AirflowRegions implements AirflowSections.Listener {
             return AirflowRegions.tileKeys(x0, y0, z0, tx, ty, tz);
         }
 
+        /** The spec it was last built from, or null before its first build (M8f f3: game tests read its tiers). */
+        AirflowRegionModel.Spec spec() {
+            return spec;
+        }
+
         /** Its slot on the air thread, or null while its sections are being read. */
         public AirflowRuntime.Slot slot() {
             return slot;
@@ -1600,7 +1605,8 @@ public final class AirflowRegions implements AirflowSections.Listener {
                 table, lattice[0], w[0], w[1], cells.stream().mapToInt(Integer::intValue).toArray(),
                 watts.stream().mapToDouble(Double::doubleValue).toArray(),
                 limits.stream().mapToDouble(Double::doubleValue).toArray(), any ? saved : null, now,
-                lattice, tops, WeatherConfig.airflowHeatDiffusivity(), WeatherConfig.airflowSourceVelocityRadius());
+                lattice, tops, WeatherConfig.airflowHeatDiffusivity(), WeatherConfig.airflowSourceVelocityRadius(),
+                WeatherConfig.airflowNearRadius(), WeatherConfig.airflowFarGate()); // M8f f3: the tiers
         r.spec = spec;
         if (recorder != null) {
             recorder.regionBuilt(r.id, spec, false);

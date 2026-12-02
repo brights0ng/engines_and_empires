@@ -4,6 +4,7 @@
 // Updated by Claude: [seasons] obliquity and sunLatitude, the sun's strength through the year.
 // Updated by Claude: [heat] airflow speed limit and tile cap (GreedyFluids M7e).
 // Updated by Claude: [heat] airflowBudget, the air thread's share of a core over budget (GreedyFluids M8f f2).
+// Updated by Claude: [heat] airflowNearRadius and airflowFarGate, the near and far tiers (GreedyFluids M8f f3).
 // Updated by Claude: [heat] airflow stone conductivity and heat capacity, and heat diffusivity (GreedyFluids M7f).
 // Updated by Claude: [heat] airflowSourceVelocityRadius, how far from a heat source the air's motion is always resolved
 // (GreedyFluids M8c c3).
@@ -418,10 +419,23 @@ public final class WeatherConfig {
 
     public static final ModConfigSpec.DoubleValue AIRFLOW_BUDGET = BUILDER
             .comment("AIRFLOW: the share of one CPU core the air thread's tiles may use, measured over the last seconds.",
-                    "Over it, each player's tiles share an equal slice (time a player doesn't use passes to the others),",
-                    "and a tile over its share holds its air's motion for some steps while its heat keeps stepping. 0:",
-                    "no limit.")
+                    "Over it, each player's tiles are sure of an equal slice; time a player doesn't use goes to those",
+                    "who need more, the same fraction of each one's need. A tile over its share holds its air's motion",
+                    "for some steps while its heat keeps stepping. 0: no limit.")
             .defineInRange("airflowBudget", 0.5, 0.0, 64.0);
+
+    public static final ModConfigSpec.IntValue AIRFLOW_NEAR_RADIUS = BUILDER
+            .comment("AIRFLOW: how far from each player (and stand-in) in a tile its air is worked out in full, blocks.",
+                    "Beyond it the air's motion is worked out only where neighbouring air differs by more than",
+                    "airflowFarGate, which keeps the parts of a base no one is near cheap; their mean temperatures stay",
+                    "close. 0 works all air out in full. Applies to tiles built after the change.")
+            .defineInRange("airflowNearRadius", 16, 0, 256);
+
+    public static final ModConfigSpec.DoubleValue AIRFLOW_FAR_GATE = BUILDER
+            .comment("AIRFLOW: beyond airflowNearRadius, how much neighbouring air must differ in temperature, C, for",
+                    "its motion to be worked out (within it: 0.25). Higher is cheaper and coarser. Applies to tiles",
+                    "built after the change.")
+            .defineInRange("airflowFarGate", 1.0, 0.25, 10.0);
 
     public static final ModConfigSpec.EnumValue<dev.brights0ng.meteodyne.airflow.AirflowNeighbourTiles.Mode>
             AIRFLOW_NEIGHBOUR_TILES = BUILDER
@@ -577,6 +591,17 @@ public final class WeatherConfig {
     /** AIRFLOW: the air thread's budget, share of one core (0: no limit; M8f f2). */
     public static double airflowBudget() {
         return SPEC.isLoaded() ? AIRFLOW_BUDGET.get() : 0.5;
+    }
+
+    /** AIRFLOW: the near tier's radius around players and stand-ins, blocks (0: no tiers; M8f f3). */
+    public static int airflowNearRadius() {
+        return SPEC.isLoaded() ? AIRFLOW_NEAR_RADIUS.get()
+                : (int) dev.brights0ng.greedyfluids.region.AirRegion.NEAR_RADIUS;
+    }
+
+    /** AIRFLOW: the far tier's thermal gate, C (M8f f3). */
+    public static double airflowFarGate() {
+        return SPEC.isLoaded() ? AIRFLOW_FAR_GATE.get() : dev.brights0ng.greedyfluids.region.AirRegion.FAR_GATE;
     }
 
     /** AIRFLOW: whether tiles run beside players' where rooms cross borders (M8b b4). */
