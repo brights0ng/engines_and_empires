@@ -7,7 +7,9 @@
 // Edited by Claude: problem(), temperatures out of AirflowPlausibility's band as well as non-finite values (2026-11-21).
 // Edited by Claude: the fixed-wall surface is no longer a setting (M8e4).
 // Edited by Claude: the dynamic start's note, lava on a horizon (M8e4, decision 62).
+// Edited by Claude: holdNextStep, the air thread's forced hold over budget (M8f f2, decision 71).
 // Edited by Claude: the save's weight and the fresh-merge rule for the region manager (M8e4, decision 63).
+// Edited by Claude: the near and far tiers, readers from the bodies sent (M8f f3, decisions 66, 69, 70).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -69,6 +71,9 @@ import dev.brights0ng.greedyfluids.solve.SteadyHeat3D;
  *       set before the region is built and changed when a weather brings new tops. Before each step their far side
  *       (temperature and distance) is read from the running neighbours' latest frames ({@link #neighbours}), by
  *       position, so a region can face several (M8b5b, merged regions); insulated where none holds the cell.</li>
+ *   <li><b>Tiers (M8f f3, decisions 66, 69, 70):</b> with a near radius in the spec, the bodies sent (players and
+ *       stand-ins in the region) are the readers: air within the radius of one is solved in full, and beyond every
+ *       one the far tier's thermal gate applies. Every cell is far until the first bodies arrive.</li>
  * </ul>
  * Pure Java (GreedyFluids, no Minecraft).
  */
@@ -114,12 +119,23 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
      * {@code now}. {@code lattice} and {@code tops} are the background's ({@link Weather}); null for the uniform
      * {@code backgroundT}. {@code kappa} is the air's heat diffusivity, m²/s ({@code [heat] airflowHeatDiffusivity}).
      * {@code sourceRadius} is how far from a heat source the air's motion always counts, cells
-     * ({@code [heat] airflowSourceVelocityRadius}).
+     * ({@code [heat] airflowSourceVelocityRadius}). {@code nearRadius} is the near tier's radius around each body
+     * (players and stand-ins), m ({@code [heat] airflowNearRadius}; 0: no tiers, all air near), and {@code farGate}
+     * the far tier's thermal gate beyond it, C ({@code [heat] airflowFarGate}; M8f f3).
      */
     record Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
                 AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
                 double[] sourceWatts, double[] sourceLimits, AirflowSaved.Section[] saved, long now, float[] lattice,
-                int[] tops, double kappa, int sourceRadius) {
+                int[] tops, double kappa, int sourceRadius, double nearRadius, double farGate) {
+        /** As above, without tiers (every cell near: replays and tests that set their own). */
+        Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
+             AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
+             double[] sourceWatts, double[] sourceLimits, AirflowSaved.Section[] saved, long now, float[] lattice,
+             int[] tops, double kappa, int sourceRadius) {
+            this(x0, y0, z0, nx, ny, nz, sections, table, backgroundT, windX, windZ, sourceCells, sourceWatts,
+                    sourceLimits, saved, now, lattice, tops, kappa, sourceRadius, 0, AirRegion.FAR_GATE);
+        }
+
         /** As above, with GreedyFluids' default source-velocity radius. */
         Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
              AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
@@ -157,7 +173,7 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
         /** This spec with another cell table (M8e: replays comparing fixed-wall surfaces). */
         Spec withTable(AirflowCells.Table other) {
             return new Spec(x0, y0, z0, nx, ny, nz, sections, other, backgroundT, windX, windZ, sourceCells,
-                    sourceWatts, sourceLimits, saved, now, lattice, tops, kappa, sourceRadius);
+                    sourceWatts, sourceLimits, saved, now, lattice, tops, kappa, sourceRadius, nearRadius, farGate);
         }
     }
 
@@ -224,6 +240,8 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
     private double startWeight;
     private int startIterations;
     private double startMs;
+    /** The near tier's radius, m (0: no tiers; M8f f3). */
+    private final double nearRadius;
 
     private AirflowRegionModel(CellGrid3D grid, Spec spec) {
         this.grid = grid;
@@ -262,6 +280,12 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
         region = initial == null ? new AirRegion(grid, background, null, spec.windX(), spec.windZ(), config)
                 : AirRegion.restore(grid, background, initial, spec.windX(), spec.windZ(), config);
         region.mesh().setSourceVelocityRadius(spec.sourceRadius(), AdaptiveMesh3D.DEFAULT_SOURCE_VELOCITY_LINGER);
+        // M8f f3: with tiers, every cell is far until the first bodies are sent (within a second of running)
+        nearRadius = spec.nearRadius() > 0 ? spec.nearRadius() : 0;
+        if (nearRadius > 0) {
+            region.mesh().setFarTier(-1, spec.farGate(), 1);
+            region.setReaders(new double[0], nearRadius);
+        }
         cuts();
         distribute();
         dynamicStart(spec);
@@ -473,6 +497,9 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
                 weather = w; // the latest wins
             } else if (e instanceof Bodies b) {
                 region.setEntityHeat(b.xyzw());
+                if (nearRadius > 0) {
+                    region.setReaders(readers(b.xyzw()), nearRadius); // M8f f3: the bodies are the readers
+                }
             } else {
                 throw new IllegalArgumentException("unknown airflow event " + e);
             }
@@ -759,6 +786,20 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
                 distribute();
             }
         }
+    }
+
+    @Override
+    public void holdNextStep() {
+        region.mesh().holdNextStep();
+    }
+
+    /** A Bodies send's positions (x, y, z, watts packed) as readers (x, y, z packed), region metres (M8f f3). */
+    static double[] readers(double[] xyzw) {
+        double[] r = new double[xyzw.length / 4 * 3];
+        for (int i = 0; i < xyzw.length / 4; i++) {
+            System.arraycopy(xyzw, 4 * i, r, 3 * i, 3);
+        }
+        return r;
     }
 
     @Override

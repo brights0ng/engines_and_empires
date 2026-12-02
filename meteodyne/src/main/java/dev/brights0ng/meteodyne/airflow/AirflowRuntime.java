@@ -2,14 +2,19 @@
 // per-region busy time, held steps and edit-batch time for the profile; M8b: heat across the tile's borders).
 // Edited by Claude: a region whose values run away (non-finite or implausible) fails as Diverged, marked on its slot
 // (2026-11-21).
+// Edited by Claude (M8f f2: the budget, a share per player and the forced hold over it; decisions 67, 71, 72).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BiConsumer;
+import java.util.function.LongSupplier;
 
 import dev.brights0ng.greedyfluids.region.AirFrame;
 
@@ -33,6 +38,14 @@ import dev.brights0ng.greedyfluids.region.AirFrame;
  *   <li><b>Saves (M7d d2).</b> A running region's state is packed ({@link Model#save}) after the step that follows
  *       {@link Slot#requestSave}, when it is retired, and when the thread stops; the saves wait in
  *       {@link #pollSave} for the owner, who writes them on its own thread.</li>
+ *   <li><b>Budget (M8f f2; decisions 67, 71, 72).</b> With a {@link #budget} (a share of one core), every second the
+ *       thread works out what each region would cost unthrottled (its demand: the mean wall time of its turns
+ *       without a forced hold, per step of game time) and, when the demands exceed the budget, shares it by owner
+ *       ({@link Slot#owners}: the players and stand-ins keeping the region) with {@link AirflowShares}. A region
+ *       given less than its demand is limited: it keeps a balance of the time allowed less the time spent, its
+ *       savings capped at {@link #WINDOW_SECONDS} of its allowance. In debt, its next step holds the flow
+ *       ({@link Model#holdNextStep}: heat only); in debt by more than half that (held steps cost more than its
+ *       allowance), or allowed nothing, it waits, so it lags and drops its backlog past the cap as before.</li>
  * </ul>
  * Pure Java (GreedyFluids, no Minecraft), so the unit tests drive it with fake models through {@link #runOnce}.
  */
@@ -44,6 +57,12 @@ public final class AirflowRuntime {
     public static final double LAG_CAP_SECONDS = 10;
     /** How long the thread parks with nothing to do, at most, ns (a tick or a post wakes it sooner). */
     static final long IDLE_NANOS = 50_000_000L;
+    /** M8f f2: a limited region's savings are capped at this much of its allowance, s of wall time. */
+    static final double WINDOW_SECONDS = 10;
+    /** M8f f2: how often the shares are worked out again, ns. */
+    static final long SHARE_NANOS = 1_000_000_000L;
+    /** M8f f2: the weight of a turn in a region's mean turn time (as {@link Slot#stepMs}). */
+    static final double COST_WEIGHT = 0.1;
 
     /** A region as the air thread sees it. Everything but construction runs on the air thread. */
     public interface Model {
@@ -51,6 +70,13 @@ public final class AirflowRuntime {
         void apply(List<Object> events);
 
         void step();
+
+        /**
+         * M8f f2 (decision 71): the next {@link #step} holds the flow (heat only, on the held velocity), whatever the
+         * region's own hold says. Test models may ignore it.
+         */
+        default void holdNextStep() {
+        }
 
         /** Simulated time since the model was built, s. */
         double time();
@@ -136,10 +162,18 @@ public final class AirflowRuntime {
         private volatile long busyNanos;
         private volatile Counters counters = Counters.NONE;
         private volatile boolean saveWanted;
+        /** M8f f2: who keeps the region (players and stand-ins; none: in its grace), set by the owner. */
+        private volatile UUID[] owners = new UUID[0];
+        private volatile double demand, allowance;
+        private volatile boolean limited;
+        private volatile long forced;
         // Air thread only
         private Model model;
         private long startTick;
         private double dropped;
+        /** M8f f2: the mean wall time of a turn without a forced hold, ns (NaN before the first); the balance, ns. */
+        private double costNs = Double.NaN, balance;
+        private long accruedAt;
 
         private Slot(long id, Factory factory, int failures) {
             this.id = id;
@@ -225,6 +259,39 @@ public final class AirflowRuntime {
         public Counters counters() {
             return counters;
         }
+
+        /**
+         * M8f f2: sets who keeps the region, players and stand-ins (any thread; none: in its grace, so it takes what
+         * the owners leave). A region kept by two shares both their slices.
+         */
+        public void owners(UUID... ids) {
+            owners = ids.clone();
+        }
+
+        /** M8f f2: who keeps the region, as last set. */
+        public UUID[] owners() {
+            return owners.clone();
+        }
+
+        /** M8f f2: what the region would cost unthrottled, share of a core, at the last share-out. */
+        public double demand() {
+            return demand;
+        }
+
+        /** M8f f2: the share of a core the region was allowed at the last share-out (its demand when not limited). */
+        public double allowance() {
+            return allowance;
+        }
+
+        /** M8f f2: whether the region was given less than its demand at the last share-out. */
+        public boolean limited() {
+            return limited;
+        }
+
+        /** M8f f2: steps the budget held (heat only) so far. */
+        public long forced() {
+            return forced;
+        }
     }
 
     private final ConcurrentLinkedQueue<Slot> builds = new ConcurrentLinkedQueue<>();
@@ -239,10 +306,22 @@ public final class AirflowRuntime {
     private volatile boolean stopping;
     private volatile Thread thread;
     private volatile long busyNanos;
+    /** M8f f2: the budget, share of one core (infinite: none). */
+    private volatile double budget = Double.POSITIVE_INFINITY;
+    private volatile boolean over;
+    private final LongSupplier clock;
+    private long sharedAt;
+    private boolean shared;
 
     /** {@code onFailure} hears each failure, on the air thread (slot null for an error of the runtime's own). */
     public AirflowRuntime(BiConsumer<Slot, Throwable> onFailure) {
+        this(onFailure, System::nanoTime);
+    }
+
+    /** As above, reading wall time from {@code clock}, ns (tests). */
+    AirflowRuntime(BiConsumer<Slot, Throwable> onFailure, LongSupplier clock) {
         this.onFailure = onFailure;
+        this.clock = clock;
     }
 
     /** Queues a new region; it is built on the air thread. */
@@ -313,6 +392,24 @@ public final class AirflowRuntime {
         return busyNanos;
     }
 
+    /**
+     * M8f f2: sets the budget, the share of one core the air thread's regions may use (any thread; infinite, NaN or 0
+     * or less: no limit). It applies from the next share-out, within a second.
+     */
+    public void budget(double share) {
+        budget = share > 0 && !Double.isNaN(share) ? share : Double.POSITIVE_INFINITY;
+    }
+
+    /** M8f f2: the budget, share of one core (infinite: none). */
+    public double budget() {
+        return budget;
+    }
+
+    /** M8f f2: whether the regions wanted more than the budget at the last share-out. */
+    public boolean overBudget() {
+        return over;
+    }
+
     /** The air thread's name ("Meteodyne airflow #n", one number per runtime). */
     public String threadName() {
         return threadName;
@@ -339,7 +436,7 @@ public final class AirflowRuntime {
     private void loop() {
         while (!stopping) {
             boolean worked;
-            long start = System.nanoTime();
+            long start = clock.getAsLong();
             try {
                 worked = runOnce();
             } catch (Throwable e) {
@@ -348,7 +445,7 @@ public final class AirflowRuntime {
                 onFailure.accept(null, e);
             }
             if (worked) {
-                busyNanos += System.nanoTime() - start;
+                busyNanos += clock.getAsLong() - start;
             }
             if (!worked && !stopping) {
                 LockSupport.parkNanos(this, IDLE_NANOS);
@@ -387,6 +484,12 @@ public final class AirflowRuntime {
             }
         }
         long now = tick;
+        long wall = clock.getAsLong();
+        if (!shared || wall - sharedAt >= SHARE_NANOS) {
+            share();
+            shared = true;
+            sharedAt = wall;
+        }
         Slot best = null;
         double bestLag = 0;
         for (Slot s : running) {
@@ -397,7 +500,10 @@ public final class AirflowRuntime {
                 lag = 0;
             }
             s.lag = lag;
-            if (lag >= s.model.dt() && lag > bestLag) {
+            accrue(s, wall);
+            // M8f f2: below STALE's floor (held steps cost more than the allowance), or allowed nothing, it waits
+            boolean waits = s.limited && (s.allowance <= 0 || s.balance < -s.allowance * 1e9 * WINDOW_SECONDS / 2);
+            if (lag >= s.model.dt() && lag > bestLag && !waits) {
                 best = s;
                 bestLag = lag;
             }
@@ -409,6 +515,85 @@ public final class AirflowRuntime {
         return true;
     }
 
+    /**
+     * M8f f2: works out each running region's demand and allowance. Owners' demands are their regions' (a region
+     * kept by several split evenly between them); within the budget everyone gets theirs, over it
+     * {@link AirflowShares#allot} shares it, and regions in their grace share what the owners leave.
+     */
+    private void share() {
+        double b = budget * 1e9;
+        Map<UUID, Double> byOwner = new LinkedHashMap<>();
+        List<Slot> grace = new ArrayList<>();
+        double total = 0;
+        for (Slot s : running) {
+            double d = demandNs(s);
+            total += d;
+            UUID[] o = s.owners;
+            if (o.length == 0) {
+                grace.add(s);
+            }
+            for (UUID id : o) {
+                byOwner.merge(id, d / o.length, Double::sum);
+            }
+        }
+        over = total > b;
+        if (!over) {
+            for (Slot s : running) {
+                s.demand = s.allowance = demandNs(s) / 1e9;
+                s.limited = false;
+            }
+            return;
+        }
+        UUID[] ids = byOwner.keySet().toArray(new UUID[0]);
+        double[] want = new double[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            want[i] = byOwner.get(ids[i]);
+        }
+        double[] got = AirflowShares.allot(want, b);
+        Map<UUID, Double> fraction = new LinkedHashMap<>();
+        double left = b;
+        for (int i = 0; i < ids.length; i++) {
+            fraction.put(ids[i], want[i] > 0 ? got[i] / want[i] : 1);
+            left -= got[i];
+        }
+        double[] graceWant = new double[grace.size()];
+        for (int i = 0; i < graceWant.length; i++) {
+            graceWant[i] = demandNs(grace.get(i));
+        }
+        double[] graceGot = AirflowShares.allot(graceWant, Math.max(0, left));
+        for (Slot s : running) {
+            double d = demandNs(s), a;
+            UUID[] o = s.owners;
+            if (o.length == 0) {
+                a = graceGot[grace.indexOf(s)];
+            } else {
+                a = 0;
+                for (UUID id : o) {
+                    a += fraction.get(id) * d / o.length;
+                }
+            }
+            s.demand = d / 1e9;
+            s.allowance = a / 1e9;
+            s.limited = a < d * (1 - 1e-9);
+        }
+    }
+
+    /** M8f f2: a region's demand, ns of wall time per second: its mean turn per step of game time (0 before one). */
+    private static double demandNs(Slot s) {
+        return Double.isNaN(s.costNs) ? 0 : s.costNs / s.model.dt();
+    }
+
+    /** M8f f2: credits a limited region's balance with its allowance since the last credit (savings capped). */
+    private static void accrue(Slot s, long wall) {
+        if (!s.limited) {
+            s.balance = 0;
+        } else {
+            double a = s.allowance * 1e9;
+            s.balance = Math.min(a * WINDOW_SECONDS, s.balance + a * (wall - s.accruedAt) / 1e9);
+        }
+        s.accruedAt = wall;
+    }
+
     private void build(Slot s) {
         try {
             Model m = s.factory.build();
@@ -418,6 +603,7 @@ public final class AirflowRuntime {
             }
             s.model = m;
             s.startTick = tick;
+            s.accruedAt = clock.getAsLong();
             s.boxes = m.boxes();
             s.counters = m.counters();
             s.frame = new Frame(m.publish(), s.startTick);
@@ -430,7 +616,8 @@ public final class AirflowRuntime {
 
     private void step(Slot s) {
         try {
-            long start = System.nanoTime();
+            long start = clock.getAsLong();
+            boolean hold = s.limited && s.balance < 0; // M8f f2 (decision 71): over its share, the flow holds
             List<Object> events = new ArrayList<>();
             for (Object e; (e = s.events.poll()) != null; ) {
                 events.add(e);
@@ -438,12 +625,16 @@ public final class AirflowRuntime {
             if (!events.isEmpty()) {
                 s.model.apply(events);
             }
+            if (hold) {
+                s.model.holdNextStep();
+                s.forced++;
+            }
             s.model.step();
             String problem = s.model.problem();
             if (problem != null) {
                 throw new Diverged(problem + " after a step");
             }
-            double ms = (System.nanoTime() - start) / 1e6;
+            double ms = (clock.getAsLong() - start) / 1e6;
             s.stepMs = s.steps == 0 ? ms : 0.9 * s.stepMs + 0.1 * ms;
             s.steps++;
             s.boxes = s.model.boxes();
@@ -454,7 +645,14 @@ public final class AirflowRuntime {
                 s.saveWanted = false;
                 save(s);
             }
-            s.busyNanos += System.nanoTime() - start; // one writer: the air thread
+            long took = clock.getAsLong() - start;
+            s.busyNanos += took; // one writer: the air thread
+            if (!hold) {
+                s.costNs = Double.isNaN(s.costNs) ? took : (1 - COST_WEIGHT) * s.costNs + COST_WEIGHT * took;
+            }
+            if (s.limited) {
+                s.balance -= took;
+            }
         } catch (RuntimeException | StackOverflowError e) {
             fail(s, e);
         }

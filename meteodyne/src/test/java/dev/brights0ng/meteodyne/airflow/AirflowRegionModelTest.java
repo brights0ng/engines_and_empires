@@ -2,6 +2,7 @@
 // the source-velocity radius from the spec).
 // Edited by Claude: temperatures out of the plausibility band are a runaway (2026-11-21).
 // Edited by Claude: the save's weight and the fresh-merge rule (M8e4, decision 63).
+// Edited by Claude: the near and far tiers from the spec, readers from the bodies (M8f f3).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -120,6 +121,29 @@ class AirflowRegionModelTest {
                 new int[0], new double[0], null, null, 0, null, null, AirflowRegionModel.DEFAULT_KAPPA, 4));
         assertEquals(4, four.region().mesh().sourceVelocityRadius(), "[heat] airflowSourceVelocityRadius");
         assertEquals(AdaptiveMesh3D.DEFAULT_SOURCE_VELOCITY_LINGER, four.region().mesh().sourceVelocityLinger());
+    }
+
+    /** M8f f3: a near radius in the spec puts every cell far until bodies are sent, then near within it of one. */
+    @Test
+    void theSpecSetsTheTiersAndTheBodiesAreTheReaders() {
+        AdaptiveMesh3D plain = model(Map.of()).region().mesh();
+        plain.step();
+        assertEquals(0, plain.farCellCount(), "no near radius: every cell near");
+        AirflowSections.Codes air = new AirflowSections.Codes(0, 1, AirflowCells.AIR,
+                new byte[AirflowSections.SECTION_CELLS]);
+        AirflowRegionModel tiered = AirflowRegionModel.build(new AirflowRegionModel.Spec(0, 0, 0, 16, 16, 16,
+                new AirflowSections.Codes[] {air}, new AirflowCells.Table(1, new Cell[] {AIR, STONE}), 10, 0, 0,
+                new int[0], new double[0], null, null, 0, null, null, AirflowRegionModel.DEFAULT_KAPPA,
+                AdaptiveMesh3D.DEFAULT_SOURCE_VELOCITY_RADIUS, 4, 1.5));
+        AdaptiveMesh3D mesh = tiered.region().mesh();
+        assertEquals(1.5, mesh.farGate(), "[heat] airflowFarGate");
+        assertEquals(4, mesh.readerRadius(), "[heat] airflowNearRadius");
+        assertEquals(16 * 16 * 16, mesh.farCellCount(), "all far before the first bodies");
+        tiered.apply(List.of(new AirflowRegionModel.Bodies(new double[] {2.5, 1.9, 2.5, AirflowSources.PLAYER_WATTS})));
+        assertFalse(mesh.farCell(cell(2, 1, 2)), "beside the player");
+        assertTrue(mesh.farCell(cell(12, 1, 12)), "beyond 4 m of every player");
+        tiered.apply(List.of(new AirflowRegionModel.Bodies(new double[0])));
+        assertEquals(16 * 16 * 16, mesh.farCellCount(), "the player left");
     }
 
     @Test

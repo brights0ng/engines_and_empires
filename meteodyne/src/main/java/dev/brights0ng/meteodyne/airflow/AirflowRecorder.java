@@ -1,5 +1,7 @@
 // Written by Claude (GreedyFluids M7b b4); edited by Claude (M7f: the profile by segment against M6f; M8b b4:
 // secondaries; M8b5b: merges and splits; M8c c0: the background dump).
+// Edited by Claude: regions.csv gains each region's demand, allowance, whether the budget limits it and its steps held
+// by the budget (GreedyFluids M8f f2).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.io.BufferedWriter;
@@ -41,6 +43,8 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
  * <p><b>Secondaries (M8b b4).</b> {@code regions.csv} gains each region's role (PLAYER, SECONDARY or GRACE) and
  * {@code seconds.csv} the secondaries running and the tiles that would run at 2, 4 and 8 shared cells; the summary
  * adds their tile-seconds over the recording and the secondaries' share of the regions' air-thread time.
+ * <p><b>Budget (M8f f2).</b> {@code regions.csv} gains, after the role, each region's demand and allowance (% of a core,
+ * at the air thread's last share-out), whether the budget limits it, and its steps the budget held so far.
  * <p><b>Background dump (M8c c0; Bright, 2026-11-18).</b> {@code background.gfbg} holds what each region was built from
  * and every weather, edit, source and body-heat input sent to it ({@link AirflowBackgroundLog}), so a GreedyFluids
  * bench can replay the recording's night. Regions already running when the recording starts are written as snapshots
@@ -99,7 +103,8 @@ public final class AirflowRecorder {
             seconds.write("second,tick,players,regions,running,failed,pending_regions,cached_sections,pending_sections,"
                     + "air_busy_pct,tick_mean_us,tick_max_us,heap_mb,secondaries,would_2,would_4,would_8\n");
             regionRows.write("second,region,slot,x0,y0,z0,status,boxes,step_ms,lag_s,queued,frame_age_s,steps,drops,"
-                    + "failures,edits,toggles,desyncs,watts,busy_pct,held,edit_batches,edit_ms,role\n");
+                    + "failures,edits,toggles,desyncs,watts,busy_pct,held,edit_batches,edit_ms,role,demand_pct,"
+                    + "allowance_pct,limited,forced\n");
             marks.write("second,tick,text\n");
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
@@ -217,7 +222,7 @@ public final class AirflowRecorder {
             if (slot == null) {
                 pending++;
                 write(regionRows, second + "," + r.id() + ",," + r.x0() + "," + r.y0() + "," + r.z0()
-                        + ",READING,,,,,,,,,,,,,,,," + "," + role);
+                        + ",READING,,,,,,,,,,,,,,,," + "," + role + ",,,,");
                 continue;
             }
             AirflowRuntime.Status status = slot.status();
@@ -257,10 +262,11 @@ public final class AirflowRecorder {
             seen[6] = c.editNanos();
             failures.merge(r.id(), slot.failures(), Math::max);
             write(regionRows, String.format(Locale.ROOT,
-                    "%d,%d,%d,%d,%d,%d,%s,%d,%.3f,%.3f,%d,%.2f,%d,%d,%d,%d,%d,%d,%.0f,%.2f,%d,%d,%.1f,%s",
+                    "%d,%d,%d,%d,%d,%d,%s,%d,%.3f,%.3f,%d,%.2f,%d,%d,%d,%d,%d,%d,%.0f,%.2f,%d,%d,%.1f,%s,%.2f,%.2f,%s,%d",
                     second, r.id(), slot.id(), r.x0(), r.y0(), r.z0(), status, slot.boxes(), slot.stepMs(), slot.lag(),
                     slot.queued(), age, slot.steps(), slot.drops(), slot.failures(), c.edits(), c.toggles(), c.desyncs(),
-                    c.watts(), regionBusy, c.held(), c.editBatches(), c.editNanos() / 1e6, role));
+                    c.watts(), regionBusy, c.held(), c.editBatches(), c.editNanos() / 1e6, role, 100 * slot.demand(),
+                    100 * slot.allowance(), slot.limited(), slot.forced()));
         }
         maxRegions = Math.max(maxRegions, regions.regions().size());
         Runtime jvm = Runtime.getRuntime();

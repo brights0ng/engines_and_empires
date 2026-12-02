@@ -3,7 +3,10 @@
 // time-averaged error and REFTWIN; c3: DEFAULT is the contrast gate with R 12, BG the old default, the alternatives gone;
 // c4: the weather sent, per 10 s; M8e: the fixed walls' surface, FILM and CONV, and the air's mean and hottest at the
 // end; M8e4: FILM and CONV gone with the surface choice, K0 and K3 for the keep-fine radius, OMEGA12 for the heat
-// sweeps' relaxation).
+// sweeps' relaxation; M8f f0: step time by phase, and boxes and error by distance from players and stand-ins).
+// Edited by Claude (M8f f1: the far-tier levers FARR*, FARG*, FARF*, FARALL*, readers from the recording's bodies, and the
+// far tier's 30 s time-averaged error; the quiet-air floor FARQ*).
+// Edited by Claude (M8f f2: STALE* and SLOW* on a share of the 1 °C far tier's step time, decision 64).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -53,6 +56,29 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  * fluid cells (mean and 99th percentile of |ΔT|, and the mean over sheltered and partly following air). Per 10 s for
  * DEFAULT (W0): where velocity counts under the thermal gate, and how far the air sits from its background, by class
  * (OPEN, NEAR_GROUND, PARTIAL, SHELTERED; see {@link AirflowReplayTest}).
+ * <p>M8f f0 (report-only): per lever, the step time by phase over the summary (the library's step statistics, with
+ * the model's own work outside the mesh step as "region") and the mean cost of full and held steps; and per radius r
+ * (8, 16, 24, 32 blocks) from the nearest player or stand-in (the recording's body heat), the share of air within r,
+ * the share of boxes whose centre lies beyond r, and the error against REF within r (mean, p99, indoor mean) and beyond
+ * it (mean, indoor mean): decision 66's two tiers.
+ * <p>M8f f1 (report-only): the far-tier levers. Each reads the recording's players and stand-ins as readers at the near
+ * tier's radius, 16 blocks (decision 69; none until the first are sent, so the whole region starts far), and beyond it:
+ * <ul>
+ *   <li>FARR4, FARR0: the source-velocity radius 4 or 0 instead of 12;</li>
+ *   <li>FARG05, FARG10: the thermal gate 0.5 or 1 °C instead of 0.25;</li>
+ *   <li>FARF2, FARF4: no box finer than 2 or 4 cells where the cells allow it;</li>
+ *   <li>FARALL2, FARALL4: radius 0, gate 1 °C and the floor 2 or 4 together.</li>
+ *   <li>FARQ2, FARQ4: the floor 2 or 4 only in quiet far air (where velocity doesn't count under the gate);
+ *       FARQ2G10, FARQ4G10: the same with the far gate at 1 °C, which makes more air quiet.</li>
+ * </ul>
+ * With REF, the far tier's worst 30 s time-averaged error (mean, indoor mean; cells beyond 16 blocks at each window's
+ * end) is reported beside the 10 s bins.
+ * <p>M8f f2 (report-only; decision 64): over budget. STALE75, STALE50, STALE33 and SLOW75, SLOW50, SLOW33 run the 1 °C
+ * far tier (FARG10, decision 70; added ahead of them when absent) on 75, 50 or 33 % of FARG10's own step time, measured
+ * over the last 10 s. STALE steps in lockstep, and over its share its next step holds the flow (heat only, on the
+ * held velocity). SLOW steps only while its share lasts and its clock is at least a step behind game time; more than
+ * 10 s behind, it drops the backlog, as the runtime does. Every table scores each run as read: its field now against
+ * the others' at the same game time.
  * <p>Runs only with {@code -Pmeteodyne.airflowLevers=<names, comma-separated>} (DEFAULT and TWIN always run) and
  * {@code -Pmeteodyne.airflowReplay=<background.gfbg>}, {@code -Pmeteodyne.airflowReplayRegions=<one id>}; optional
  * {@code -Pmeteodyne.airflowReplayVariants=<one input variant>} (RECORDED, or WIND with
@@ -65,7 +91,48 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 class AirflowLeverReplayTest {
 
     enum Lever { DEFAULT, TWIN, BG, CG, CGS2, CGS4, CGS8, CGS12, CGS16, CGS24, GATE05, GATE10, EPSU1, EPSU2, HOLDFLOW,
-        K0, K3, OMEGA12, REFTWIN, REF }
+        K0, K3, OMEGA12, FARR4, FARR0, FARG05, FARG10, FARF2, FARF4, FARALL2, FARALL4, FARQ2, FARQ4, FARQ2G10, FARQ4G10,
+        STALE75, STALE50, STALE33, SLOW75, SLOW50, SLOW33, REFTWIN, REF }
+
+    /** M8f f1: the near tier's radius, blocks (decision 69). */
+    static final double TIER_RADIUS = 16;
+
+    /** M8f f1: whether a lever reads the recording's bodies as readers (the far-tier levers; f2's run on FARG10). */
+    static boolean tiered(Lever lever) {
+        return lever.name().startsWith("FAR") || f2(lever);
+    }
+
+    /** M8f f2: whether a lever runs on a share of FARG10's step time (STALE*, SLOW*). */
+    static boolean f2(Lever lever) {
+        return lever.name().startsWith("STALE") || slow(lever);
+    }
+
+    /** M8f f2: whether an f2 lever runs a slow clock (SLOW*) rather than a stale flow (STALE*). */
+    static boolean slow(Lever lever) {
+        return lever.name().startsWith("SLOW");
+    }
+
+    /** M8f f2: an f2 lever's share of FARG10's step time (its name's number, %). */
+    static double share(Lever lever) {
+        return Integer.parseInt(lever.name().replaceAll("\\D", "")) / 100.0;
+    }
+
+    /**
+     * M8f f2: a share's balance (step time allowed less spent) is held within ± the share of what FARG10 spent over
+     * this span, s: 20 steps at the region's 0.5 s. A costly step (a remesh) stays owed until the share has paid for
+     * it, and neither a quiet spell's savings nor a debt the share can't pay (a held step costs more than it) carries
+     * on past 10 s of FARG10's work.
+     */
+    static final double LEDGER_SECONDS = 10;
+
+    /** M8f f1: a Bodies send's positions (x, y, z, watts packed) as readers (x, y, z packed), region metres. */
+    static double[] readers(double[] xyzw) {
+        double[] r = new double[xyzw.length / 4 * 3];
+        for (int i = 0; i < xyzw.length / 4; i++) {
+            System.arraycopy(xyzw, 4 * i, r, 3 * i, 3);
+        }
+        return r;
+    }
 
     /**
      * The keep-fine cube radius around fixed walls facing air a lever builds its region with, cells (M8e); negative:
@@ -83,6 +150,10 @@ class AirflowLeverReplayTest {
     static final double SOURCE_LINGER = AdaptiveMesh3D.DEFAULT_SOURCE_VELOCITY_LINGER;
     /** The lone campfire's power, W (Meteodyne's lit campfire). */
     static final double CAMPFIRE_WATTS = 10_000;
+    /** M8f f0: the phases {@link Run#phaseMs} books, in order. */
+    static final String[] PHASES = {"advect", "damp+buoy", "project", "heat", "indicators", "remesh", "other", "region"};
+    /** M8f f0: the radii the distance split reports, blocks from the nearest player or stand-in. */
+    static final int[] RADII = {8, 16, 24, 32};
 
     static void apply(Lever lever, AdaptiveMesh3D m) {
         switch (lever) {
@@ -97,6 +168,19 @@ class AirflowLeverReplayTest {
             case EPSU2 -> m.setVelocityThreshold(2.0);
             case HOLDFLOW -> m.setAdaptiveHold(0.5, AirRegion.HOLD_DELTA_T);
             case OMEGA12 -> m.setThermalRelaxation(1.2);
+            case FARR4 -> m.setFarTier(4, Double.NaN, 1);
+            case FARR0 -> m.setFarTier(0, Double.NaN, 1);
+            case FARG05 -> m.setFarTier(-1, 0.5, 1);
+            case FARG10 -> m.setFarTier(-1, 1.0, 1);
+            case FARF2 -> m.setFarTier(-1, Double.NaN, 2);
+            case FARF4 -> m.setFarTier(-1, Double.NaN, 4);
+            case FARALL2 -> m.setFarTier(0, 1.0, 2);
+            case FARALL4 -> m.setFarTier(0, 1.0, 4);
+            case FARQ2 -> m.setFarTier(-1, Double.NaN, 2, true);
+            case FARQ4 -> m.setFarTier(-1, Double.NaN, 4, true);
+            case FARQ2G10 -> m.setFarTier(-1, 1.0, 2, true);
+            case FARQ4G10 -> m.setFarTier(-1, 1.0, 4, true);
+            case STALE75, STALE50, STALE33, SLOW75, SLOW50, SLOW33 -> m.setFarTier(-1, 1.0, 1); // M8f f2: FARG10's
             case REF, REFTWIN -> {
                 m.setThermalVelocityGate(Double.NaN);
                 m.setVelocityHold(AirRegion.HOLD_REFRESH, 0, AirRegion.HOLD_WAKE);
@@ -105,6 +189,9 @@ class AirflowLeverReplayTest {
                 }
             }
             default -> { }
+        }
+        if (tiered(lever)) {
+            m.setReaders(new double[0], TIER_RADIUS); // M8f f1: all far until the first bodies are sent
         }
     }
 
@@ -121,11 +208,108 @@ class AirflowLeverReplayTest {
         double[] sumWindow, sumAll;
         int samplesWindow, samplesAll;
         double avgMean, avgP99, avgIndoor, allMean, allP99, allIndoor;
+        /** M8f f1: the far tier's worst 30 s time-averaged error against REF: mean, indoor mean. */
+        double avgFarMean, avgFarIndoor;
+        /** M8f f0: step time by phase over the summary, ms (in {@code PHASES}' order); full and held steps, wall time. */
+        final double[] phaseMs = new double[PHASES.length];
+        long fullSteps, heldStepsCounted, fullNanos, heldNanos;
+        /** M8f f0: per radius, boxes beyond it summed over bins; worst-bin error against REF within and beyond it. */
+        final double[] boxesBeyond = new double[RADII.length];
+        double boxesCounted;
+        final double[][] errNear = new double[RADII.length][3], errFar = new double[RADII.length][3];
+        /**
+         * M8f f2: the share's balance (step time allowed less spent, ns); SLOW's dropped time, s, and queued events;
+         * the model time of the last full step (the flow's); over the summary, step time and steps, forced holds,
+         * drops and seconds dropped, and the clock lag and flow age as read, s.
+         */
+        int drops;
+        double credit, dropped, droppedSeconds, flowTime, lagSum, lagMax, ageSum, ageMax;
+        long tookCounted, stepsCounted, forcedCounted, ageSamples;
+        final List<Object> queue = new ArrayList<>();
 
         Run(Lever lever, AirflowRegionModel model) {
             this.lever = lever;
             this.model = model;
             held0 = model.region().mesh().heldSteps();
+        }
+
+        /** M8f f2: one step, booked (f0's phases when counting); returns its wall time, ns. */
+        long step(boolean counting) {
+            AdaptiveMesh3D mesh = model.region().mesh();
+            long heldBefore = mesh.heldSteps();
+            long t0 = System.nanoTime();
+            model.step();
+            long took = System.nanoTime() - t0;
+            boolean held = mesh.heldSteps() > heldBefore;
+            wall += took;
+            steps++;
+            boxSum += model.boxes();
+            if (!held) {
+                flowTime = model.time();
+            }
+            if (counting) {
+                phases(took, held);
+                tookCounted += took;
+                stepsCounted++;
+            }
+            return took;
+        }
+
+        /** M8f f2: one iteration's clock lag behind game time {@code game} and the flow's age as read, s. */
+        void age(double game) {
+            double lag = Math.max(0, game - dropped - model.time()), age = lag + model.time() - flowTime;
+            lagSum += lag;
+            lagMax = Math.max(lagMax, lag);
+            ageSum += age;
+            ageMax = Math.max(ageMax, age);
+            ageSamples++;
+        }
+
+        /** M8f f0: books one counted step's phases from the library's statistics. */
+        void phases(long nanos, boolean held) {
+            var s = model.region().stats();
+            phaseMs[0] += s.advectMs;
+            phaseMs[1] += s.dampBuoyMs;
+            phaseMs[2] += s.projectMs;
+            phaseMs[3] += s.heatMs + s.gradientMs;
+            phaseMs[4] += s.indicatorMs;
+            phaseMs[5] += s.remeshMs;
+            phaseMs[6] += s.otherMs;
+            phaseMs[7] += nanos * 1e-6 - s.ms;
+            if (held) {
+                heldStepsCounted++;
+                heldNanos += nanos;
+            } else {
+                fullSteps++;
+                fullNanos += nanos;
+            }
+        }
+
+        /** M8f f0: one counted bin's boxes beyond each radius, and its error against REF within and beyond it. */
+        void split(double[] bodies, byte[][] near, byte[][] far, float[] truthAir) {
+            var g = model.region().mesh().graph();
+            int n = g.boxCount();
+            boxesCounted += n;
+            for (int b = 0; b < n; b++) {
+                double d = nearest(bodies, g.boxX0(b) + g.boxSx(b) / 2.0, g.boxY0(b) + g.boxSy(b) / 2.0,
+                        g.boxZ0(b) + g.boxSz(b) / 2.0);
+                for (int k = 0; k < RADII.length; k++) {
+                    if (d > RADII[k]) {
+                        boxesBeyond[k]++;
+                    }
+                }
+            }
+            if (truthAir == null) {
+                return;
+            }
+            float[] air = model.region().thermalState().airArray();
+            for (int k = 0; k < RADII.length; k++) {
+                double[] a = drift(truthAir, air, near[k]), f = drift(truthAir, air, far[k]);
+                for (int i = 0; i < 3; i++) {
+                    errNear[k][i] = Math.max(errNear[k][i], a[i]);
+                    errFar[k][i] = Math.max(errFar[k][i], f[i]);
+                }
+            }
         }
     }
 
@@ -141,6 +325,10 @@ class AirflowLeverReplayTest {
             if (!levers.contains(l)) {
                 levers.add(l);
             }
+        }
+        if (levers.stream().anyMatch(AirflowLeverReplayTest::f2)) {
+            levers.remove(Lever.FARG10); // M8f f2: FARG10 steps first in each iteration, as the shares' measure
+            levers.add(2, Lever.FARG10);
         }
         AirflowBackgroundLog.Dump dump = AirflowBackgroundLog.read(file);
         List<Entry> events = new ArrayList<>();
@@ -200,6 +388,11 @@ class AirflowLeverReplayTest {
             System.out.printf(Locale.ROOT, "campfire at %d, %d, %d%n", fx, fy, fz);
         }
         Run ref = runs.get(0);
+        // M8f f2: FARG10 is the shares' measure; what it spent over the last 10 s bounds a share's balance
+        Run budget = runs.stream().filter(x -> x.lever == Lever.FARG10).findFirst().orElse(null);
+        long[] budgetRing = new long[(int) Math.max(1, Math.round(LEDGER_SECONDS / ref.model.dt()))];
+        int budgetAt = 0;
+        long budgetWindow = 0;
         Cell[] now = new Cell[nx * ny * nz];
         for (int c = 0; c < now.length; c++) {
             now[c] = palette[build.cells()[c] & 0xFF];
@@ -209,26 +402,53 @@ class AirflowLeverReplayTest {
         double binEnd = AirflowReplayTest.BIN;
         // M8c c4: the weather as last sent (the lattice's range, °C, and the wind's speed, m/s), reported per 10 s
         double[] weather = weatherOf(build.weather().lattice(), build.weather().windX(), build.weather().windZ());
+        // M8f f0: the players and stand-ins as last sent (region metres and watts, packed), and the distance split's sums
+        double[] bodies = null;
+        boolean anyBodies = false;
+        double[] withinSum = new double[RADII.length];
+        int splitBins = 0;
         while (ref.model.time() < life) {
             List<Object> due = new ArrayList<>();
             while (next < events.size() && (events.get(next).tick() - build.tick()) / 20.0 <= ref.model.time()) {
                 if (events.get(next) instanceof AirflowBackgroundLog.Weather w) {
                     weather = weatherOf(w.lattice(), w.windX(), w.windZ());
                 }
+                if (events.get(next) instanceof AirflowBackgroundLog.Bodies b) {
+                    bodies = b.xyzw();
+                    anyBodies |= b.xyzw().length > 0;
+                    for (Run r : runs) {
+                        if (tiered(r.lever)) {
+                            r.model.region().mesh().setReaders(readers(b.xyzw()), TIER_RADIUS); // M8f f1
+                        }
+                    }
+                }
                 Object event = AirflowReplayTest.event(events.get(next++), nx, nz, now, build, variant);
                 if (event != null) {
                     due.add(event);
                 }
             }
+            boolean counting = startSecond + ref.model.time() >= from; // M8f f0
+            long budgetTook = 0; // M8f f2: FARG10's step this iteration, ns
             for (Run r : runs) {
+                if (f2(r.lever)) {
+                    shareStep(r, due, ref.model.time(), budgetTook, budgetWindow, counting); // after DEFAULT's step
+                    continue;
+                }
                 if (!due.isEmpty()) {
                     r.model.apply(due);
                 }
-                long t0 = System.nanoTime();
-                r.model.step();
-                r.wall += System.nanoTime() - t0;
-                r.steps++;
-                r.boxSum += r.model.boxes();
+                long took = r.step(counting);
+                if (r == budget) {
+                    budgetTook = took;
+                    budgetWindow += took - budgetRing[budgetAt];
+                    budgetRing[budgetAt] = took;
+                    budgetAt = (budgetAt + 1) % budgetRing.length;
+                }
+            }
+            if (counting) {
+                for (Run r : runs) {
+                    r.age(ref.model.time());
+                }
             }
             if (startSecond + ref.model.time() >= from && ++sampleTick % 2 == 0) {
                 for (Run r : runs) {
@@ -245,8 +465,8 @@ class AirflowLeverReplayTest {
                     r.samplesAll++;
                 }
                 if (runs.get(0).samplesWindow >= AVERAGE_WINDOW) {
-                    averageError(runs, AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background()),
-                            false);
+                    byte[] cls = AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background());
+                    averageError(runs, cls, farOnly(cls, bodies, ref.model.region().grid(), nx, ny, nz), false);
                 }
             }
             if (ref.model.time() < binEnd - 1e-9) {
@@ -259,11 +479,40 @@ class AirflowLeverReplayTest {
             Run truth = runs.stream().filter(x -> x.lever == Lever.REF).findFirst().orElse(null);
             float[] truthAir = truth == null ? null : truth.model.region().thermalState().airArray();
             censusRows.add(census(second, ref.model, classes, refAir));
+            // M8f f0: the distance split (decision 66's tiers) over the counted bins
+            byte[][] near = new byte[RADII.length][], far = new byte[RADII.length][];
+            if (counted) {
+                float[] dist = distances(bodies, ref.model.region().grid(), nx, ny, nz);
+                int fluid = 0;
+                int[] within = new int[RADII.length];
+                for (int k = 0; k < RADII.length; k++) {
+                    near[k] = classes.clone();
+                    far[k] = classes.clone();
+                }
+                for (int c = 0; c < classes.length; c++) {
+                    if (classes[c] < 0) {
+                        continue;
+                    }
+                    fluid++;
+                    for (int k = 0; k < RADII.length; k++) {
+                        if (dist[c] <= RADII[k]) {
+                            far[k][c] = -1;
+                            within[k]++;
+                        } else {
+                            near[k][c] = -1;
+                        }
+                    }
+                }
+                for (int k = 0; k < RADII.length; k++) {
+                    withinSum[k] += fluid == 0 ? 0 : 100.0 * within[k] / fluid;
+                }
+                splitBins++;
+            }
             StringBuilder row = new StringBuilder(String.format(Locale.ROOT, "| %.0f | %.1f to %.1f, %.1f |", second,
                     weather[0], weather[1], weather[2]));
             for (Run r : runs) {
-                double core = 100 * r.wall * 1e-9 / AirflowReplayTest.BIN, boxes = (double) r.boxSum / r.steps;
-                double held = 100.0 * (r.model.region().mesh().heldSteps() - r.held0) / r.steps;
+                double core = 100 * r.wall * 1e-9 / AirflowReplayTest.BIN, boxes = (double) r.boxSum / Math.max(1, r.steps);
+                double held = 100.0 * (r.model.region().mesh().heldSteps() - r.held0) / Math.max(1, r.steps);
                 double[] drift = r == ref ? new double[3] : drift(refAir, r.model.region().thermalState().airArray(),
                         classes);
                 row.append(String.format(Locale.ROOT, " %.2f / %.0fk / %.0f / %.3f, %.2f |", core, boxes / 1000, held,
@@ -281,6 +530,7 @@ class AirflowLeverReplayTest {
                     r.worstP99 = Math.max(r.worstP99, drift[1]);
                     r.worstIndoor = Math.max(r.worstIndoor, drift[2]);
                     r.bins++;
+                    r.split(bodies, near, far, truthAir);
                 }
                 r.wall = 0;
                 r.steps = 0;
@@ -290,7 +540,7 @@ class AirflowLeverReplayTest {
             binRows.add(row.toString());
             binEnd += AirflowReplayTest.BIN;
         }
-        averageError(runs, AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background()), true);
+        averageError(runs, AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background()), null, true);
 
         String name = "levers-" + id + "-" + variant
                 + (variant == Variant.WIND ? String.format(Locale.ROOT, "%.0f", AirflowReplayTest.WIND_SPEED) : "")
@@ -351,6 +601,111 @@ class AirflowLeverReplayTest {
                 out.add(String.format(Locale.ROOT, "| %s | %.3f / %.3f / %.3f | %.3f / %.3f / %.3f |", r.lever, r.avgMean,
                         r.avgP99, r.avgIndoor, r.allMean, r.allP99, r.allIndoor));
             }
+            // M8f f1: the far tier's time-averaged error
+            out.add("");
+            out.add(String.format(Locale.ROOT, "**f1: the far tier's time-averaged error against REF** (°C; cells beyond %.0f "
+                    + "blocks of every player and stand-in at each window's end): mean / indoor mean of |T̄ − T̄_REF| over "
+                    + "%d s windows, the worst window. TWIN's is the noise floor.", TIER_RADIUS, AVERAGE_WINDOW));
+            out.add("");
+            out.add("| Lever | Far tier, " + AVERAGE_WINDOW + " s means, worst window: mean / indoor |");
+            out.add("|---|---|");
+            for (Run r : runs) {
+                out.add(String.format(Locale.ROOT, "| %s | %.3f / %.3f |", r.lever, r.avgFarMean, r.avgFarIndoor));
+            }
+        }
+        // M8f f2: over budget
+        if (budget != null && levers.stream().anyMatch(AirflowLeverReplayTest::f2)) {
+            out.add("");
+            out.add("## f2: over budget (M8f, decision 64)");
+            out.add("");
+            out.add("STALE and SLOW run the 1 °C far tier (FARG10) on a share of FARG10's own step time over the last "
+                    + "10 s. STALE steps in lockstep and, over its share, holds the flow for its next step (heat only). "
+                    + "SLOW steps only while its share lasts and its clock is a step behind; more than 10 s behind, it "
+                    + "drops the backlog. Every table above scores each run as read (its field now). Over the summary: "
+                    + "the step time spent as a share of FARG10's; forced holds, % of steps; the clock's lag behind game "
+                    + "time and the flow's age as read (since its last full step), s; drops and the seconds dropped.");
+            out.add("");
+            out.add("| Lever | Share of FARG10: target / spent | Forced holds, % | Clock lag, s: mean / max | Flow age, s: "
+                    + "mean / max | Drops (s dropped) |");
+            out.add("|---|---|---|---|---|---|");
+            for (Run r : runs) {
+                out.add(String.format(Locale.ROOT, "| %s | %s / %.2f | %.0f | %.2f / %.2f | %.2f / %.2f | %d (%.0f) |",
+                        r.lever, f2(r.lever) ? String.format(Locale.ROOT, "%.2f", share(r.lever)) : "—",
+                        budget.tookCounted == 0 ? 0 : (double) r.tookCounted / budget.tookCounted,
+                        r.stepsCounted == 0 ? 0 : 100.0 * r.forcedCounted / r.stepsCounted,
+                        r.ageSamples == 0 ? 0 : r.lagSum / r.ageSamples, r.lagMax,
+                        r.ageSamples == 0 ? 0 : r.ageSum / r.ageSamples, r.ageMax, r.drops, r.droppedSeconds));
+            }
+        }
+        // M8f f0: step time by phase, and the distance split
+        out.add("");
+        out.add("## f0: step time by phase (M8f)");
+        out.add("");
+        out.add("Share of each lever's stepping time over the summary, %, from the library's step statistics (heat "
+                + "includes its gradients; other is the rest of the mesh step; region is the model's work outside it: "
+                + "the exchange and sources). Full and held steps: count and mean wall time, ms.");
+        out.add("");
+        StringBuilder phaseHead = new StringBuilder("| Lever | Full steps | ms per full step | Held steps | ms per held step |"),
+                phaseRule = new StringBuilder("|---|---|---|---|---|");
+        for (String p : PHASES) {
+            phaseHead.append(" ").append(p).append(" |");
+            phaseRule.append("---|");
+        }
+        out.add(phaseHead.toString());
+        out.add(phaseRule.toString());
+        for (Run r : runs) {
+            double total = (r.fullNanos + r.heldNanos) * 1e-6;
+            StringBuilder row = new StringBuilder(String.format(Locale.ROOT, "| %s | %d | %.1f | %d | %.1f |", r.lever,
+                    r.fullSteps, r.fullSteps == 0 ? 0 : r.fullNanos * 1e-6 / r.fullSteps, r.heldStepsCounted,
+                    r.heldStepsCounted == 0 ? 0 : r.heldNanos * 1e-6 / r.heldStepsCounted));
+            for (double v : r.phaseMs) {
+                row.append(String.format(Locale.ROOT, " %.1f |", total == 0 ? 0 : 100 * v / total));
+            }
+            out.add(row.toString());
+        }
+        out.add("");
+        out.add("## f0: by distance from players and stand-ins (M8f, decision 66)");
+        out.add("");
+        if (!anyBodies) {
+            out.add("No player or stand-in was in this region (no body heat recorded): every cell lies beyond every radius.");
+            out.add("");
+        }
+        out.add("Over the summary's bins: the share of air within r of the nearest player or stand-in, and per lever the share "
+                + "of boxes whose centre lies beyond r.");
+        out.add("");
+        StringBuilder shareHead = new StringBuilder("| r, blocks | Air within r, % |"),
+                shareRule = new StringBuilder("|---|---|");
+        for (Run r : runs) {
+            shareHead.append(" ").append(r.lever).append(": boxes beyond r, % |");
+            shareRule.append("---|");
+        }
+        out.add(shareHead.toString());
+        out.add(shareRule.toString());
+        for (int k = 0; k < RADII.length; k++) {
+            StringBuilder row = new StringBuilder(String.format(Locale.ROOT, "| %d | %.1f |", RADII[k],
+                    splitBins == 0 ? 0 : withinSum[k] / splitBins));
+            for (Run r : runs) {
+                row.append(String.format(Locale.ROOT, " %.1f |", r.boxesCounted == 0 ? 0
+                        : 100 * r.boxesBeyond[k] / r.boxesCounted));
+            }
+            out.add(row.toString());
+        }
+        if (levers.contains(Lever.REF)) {
+            out.add("");
+            out.add("Error against REF, °C (worst 10 s bin): within r, mean / p99 / indoor mean (the near tier, every metric "
+                    + "held); beyond r, mean / indoor mean (the far tier). TWIN's is the noise floor in each tier.");
+            out.add("");
+            out.add("| Lever | r, blocks | Within r: mean / p99 / indoor | Beyond r: mean / indoor |");
+            out.add("|---|---|---|---|");
+            for (Run r : runs) {
+                if (r.lever == Lever.REF) {
+                    continue;
+                }
+                for (int k = 0; k < RADII.length; k++) {
+                    out.add(String.format(Locale.ROOT, "| %s | %d | %.3f / %.3f / %.3f | %.3f / %.3f |", r.lever, RADII[k],
+                            r.errNear[k][0], r.errNear[k][1], r.errNear[k][2], r.errFar[k][0], r.errFar[k][2]));
+                }
+            }
         }
         out.add("");
         out.add("## W0: where velocity counts (DEFAULT)");
@@ -382,6 +737,89 @@ class AirflowLeverReplayTest {
     /** Seconds per window of the time-averaged error. */
     static final int AVERAGE_WINDOW = 30;
 
+    /**
+     * M8f f2: one iteration of a STALE or SLOW run at game time {@code game}, s, on its share of FARG10's step time over
+     * the last 10 s ({@code budgetTook}: FARG10's step this iteration, ns; {@code budgetWindow}: its steps over the
+     * last 10 s, ns; {@code due}: this iteration's events).
+     */
+    private static void shareStep(Run r, List<Object> due, double game, long budgetTook, long budgetWindow,
+            boolean counting) {
+        double cap = share(r.lever) * budgetWindow, credit = r.credit + share(r.lever) * budgetTook;
+        long spent = 0;
+        if (!slow(r.lever)) {
+            // STALE: lockstep; over its share, this step holds the flow
+            if (!due.isEmpty()) {
+                r.model.apply(due);
+            }
+            if (credit < 0) {
+                r.model.region().mesh().holdNextStep();
+                if (counting) {
+                    r.forcedCounted++;
+                }
+            }
+            spent = r.step(counting);
+        } else {
+            // SLOW: events wait for its next step; it steps while its share lasts and its clock is a step behind, and
+            // past the runtime's cap it drops the backlog (the model unchanged, its clock moved up to game time)
+            r.queue.addAll(due);
+            double lag = game - r.dropped - r.model.time();
+            if (lag > AirflowRuntime.LAG_CAP_SECONDS) {
+                r.dropped += lag;
+                if (counting) {
+                    r.drops++;
+                    r.droppedSeconds += lag;
+                }
+                lag = 0;
+            }
+            while (lag >= r.model.dt() - 1e-6 && credit - spent >= 0) {
+                if (!r.queue.isEmpty()) {
+                    r.model.apply(new ArrayList<>(r.queue));
+                    r.queue.clear();
+                }
+                spent += r.step(counting);
+                lag = game - r.dropped - r.model.time();
+            }
+        }
+        r.credit = Math.max(-cap, Math.min(cap, credit - spent));
+    }
+
+    /** M8f f1: the classes with every cell within the near tier's radius of a body removed (-1). */
+    static byte[] farOnly(byte[] classes, double[] bodies, CellGrid3D grid, int nx, int ny, int nz) {
+        byte[] far = classes.clone();
+        float[] d = distances(bodies, grid, nx, ny, nz);
+        for (int c = 0; c < far.length; c++) {
+            if (d[c] <= TIER_RADIUS) {
+                far[c] = -1;
+            }
+        }
+        return far;
+    }
+
+    /** M8f f0: the distance from (x, y, z), region metres, to the nearest body, blocks; +∞ with none. */
+    static double nearest(double[] bodies, double x, double y, double z) {
+        double best = Double.POSITIVE_INFINITY;
+        if (bodies != null) {
+            for (int i = 0; i + 3 < bodies.length; i += 4) {
+                double dx = x - bodies[i], dy = y - bodies[i + 1], dz = z - bodies[i + 2];
+                best = Math.min(best, dx * dx + dy * dy + dz * dz);
+            }
+        }
+        return Math.sqrt(best);
+    }
+
+    /** M8f f0: each cell's distance (from its centre) to the nearest body, blocks; +∞ with none. */
+    static float[] distances(double[] bodies, CellGrid3D grid, int nx, int ny, int nz) {
+        float[] d = new float[nx * ny * nz];
+        for (int y = 0; y < ny; y++) {
+            for (int z = 0; z < nz; z++) {
+                for (int x = 0; x < nx; x++) {
+                    d[grid.index(x, y, z)] = (float) nearest(bodies, x + 0.5, y + 0.5, z + 0.5);
+                }
+            }
+        }
+        return d;
+    }
+
     /** M8c c4: a weather send as a row reports it: the lattice's lowest and highest point, °C, and the wind, m/s. */
     private static double[] weatherOf(float[] lattice, double windX, double windZ) {
         double lo = Double.NaN, hi = Double.NaN;
@@ -398,9 +836,10 @@ class AirflowLeverReplayTest {
 
     /**
      * Scores each run's time-averaged field against REF's: the current window's (keeping the worst, then clearing it),
-     * or, when {@code whole}, the whole summary's (a partial last window counts if it has at least half a window).
+     * or, when {@code whole}, the whole summary's (a partial last window counts if it has at least half a window). M8f
+     * f1: a window also scores the far tier's cells ({@code farClasses}; null skips it).
      */
-    private static void averageError(List<Run> runs, byte[] classes, boolean whole) {
+    private static void averageError(List<Run> runs, byte[] classes, byte[] farClasses, boolean whole) {
         Run truth = runs.stream().filter(x -> x.lever == Lever.REF).findFirst().orElse(null);
         if (truth == null || truth.sumWindow == null) {
             return;
@@ -409,10 +848,16 @@ class AirflowLeverReplayTest {
         float[] t = mean(truth.sumWindow, truth.samplesWindow), all = mean(truth.sumAll, truth.samplesAll);
         for (Run r : runs) {
             if (windowCounts && r.samplesWindow > 0) {
-                double[] e = drift(t, mean(r.sumWindow, r.samplesWindow), classes);
+                float[] avg = mean(r.sumWindow, r.samplesWindow);
+                double[] e = drift(t, avg, classes);
                 r.avgMean = Math.max(r.avgMean, e[0]);
                 r.avgP99 = Math.max(r.avgP99, e[1]);
                 r.avgIndoor = Math.max(r.avgIndoor, e[2]);
+                if (farClasses != null) {
+                    double[] f = drift(t, avg, farClasses);
+                    r.avgFarMean = Math.max(r.avgFarMean, f[0]);
+                    r.avgFarIndoor = Math.max(r.avgFarIndoor, f[2]);
+                }
             }
             java.util.Arrays.fill(r.sumWindow, 0);
             r.samplesWindow = 0;

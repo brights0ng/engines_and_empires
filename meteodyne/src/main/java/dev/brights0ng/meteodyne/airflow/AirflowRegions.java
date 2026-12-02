@@ -11,6 +11,8 @@
 // region's frame is read (2026-11-21).
 // Edited by Claude: a merge of tiles that all opened fresh within a minute is built fresh, at the merged estimate
 // (M8e4, decision 63).
+// Edited by Claude: each region's keepers (players and stand-ins) go to its slot for the air thread's budget, and the
+// budget from [heat] (GreedyFluids M8f f2, decisions 67, 71, 72).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -179,6 +181,14 @@ public final class AirflowRegions implements AirflowSections.Listener {
         private final Long2ObjectOpenHashMap<AirflowSources.Power> driven = new Long2ObjectOpenHashMap<>();
         /** M8b5b: its tiles that a player or a player's tile kept at the last match (a split keeps these). */
         private final LongOpenHashSet keptTiles = new LongOpenHashSet();
+        /**
+         * M8f f2: who kept it at the last match (decision 67): the players and stand-ins in it, or, if none, those whose
+         * tiles keep it as a secondary; none in its grace. The array is replaced only when it changes, and goes to the
+         * slot when either changes.
+         */
+        private final Set<UUID> keepSet = new java.util.LinkedHashSet<>();
+        private UUID[] keepers = new UUID[0], keepersSent;
+        private AirflowRuntime.Slot keepersSlot;
         /** M8b5b: when a merged region's box stopped being chosen (-1: chosen); when its last save was written. */
         private long unchosenSince = -1, savedAt = -1;
         /** M8b5b: the merge or split it is being replaced in, or null. */
@@ -256,6 +266,11 @@ public final class AirflowRegions implements AirflowSections.Listener {
         /** Its tiles' keys ({@link AirflowTiles#key}). */
         long[] tileKeys() {
             return AirflowRegions.tileKeys(x0, y0, z0, tx, ty, tz);
+        }
+
+        /** The spec it was last built from, or null before its first build (M8f f3: game tests read its tiers). */
+        AirflowRegionModel.Spec spec() {
+            return spec;
         }
 
         /** Its slot on the air thread, or null while its sections are being read. */
@@ -599,6 +614,14 @@ public final class AirflowRegions implements AirflowSections.Listener {
      * Replaces which points keep tiles alive (the players by default; game tests use fixed points, each its own
      * anchor by its place in the list).
      */
+    /** M8f f2: the air thread's budget for game tests, share of a core (NaN: [heat] airflowBudget). */
+    private double budgetForTests = Double.NaN;
+
+    /** M8f f2: sets the air thread's budget in place of [heat] airflowBudget (game tests; NaN: the config's again). */
+    void budgetForTests(double share) {
+        budgetForTests = share;
+    }
+
     void anchors(Function<ServerLevel, List<Vec3>> points) {
         this.anchors = l -> {
             List<Vec3> ps = points.apply(l);
@@ -728,6 +751,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
         long start = System.nanoTime();
         long now = level.getGameTime();
         runtime.tick(now);
+        runtime.budget(Double.isNaN(budgetForTests) ? WeatherConfig.airflowBudget() : budgetForTests); // M8f f2
         writeSaves();
         fillBackgrounds(start + BACKGROUND_BUDGET_NANOS);
         if (now % SCAN_TICKS == 0) {
@@ -754,6 +778,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
             r.wanted = false;
             r.link = 0;
             r.keptTiles.clear();
+            r.keepSet.clear();
         }
         Set<UUID> seen = new HashSet<>();
         List<Sponsor> sponsors = new ArrayList<>();
@@ -776,11 +801,18 @@ public final class AirflowRegions implements AirflowSections.Listener {
             home.owner = a.id();
             home.lastOccupied = now;
             home.keptTiles.add(key);
+            home.keepSet.add(a.id());
             sponsors.add(new Sponsor(a.id(), home, o, p, slow));
         }
         speeds.keep(seen);
         neighbours(now, sponsors);
         merges(now, sponsors);
+        for (Region r : regions) {
+            UUID[] k = r.keepSet.toArray(new UUID[0]);
+            if (!java.util.Arrays.equals(k, r.keepers)) {
+                r.keepers = k;
+            }
+        }
         for (Region r : AirflowLimits.overCap(capView(), WeatherConfig.airflowCapMode(), WeatherConfig.airflowTileCap())) {
             retire(r);
             closedByCap++;
@@ -948,6 +980,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
         g.wanted = true;
         if (!g.occupied) {
             g.owner = s.id;
+            g.keepSet.add(s.id);
         }
         g.lastOccupied = now;
         g.link = Math.max(g.link, r.link());
@@ -1213,11 +1246,13 @@ public final class AirflowRegions implements AirflowSections.Listener {
         transitions.remove(t);
         UUID owner = null;
         long last = 0;
+        Set<UUID> keepers = new java.util.LinkedHashSet<>();
         for (Region f : t.from) {
             if (owner == null || f.occupied) {
                 owner = f.owner;
             }
             last = Math.max(last, f.lastOccupied);
+            keepers.addAll(java.util.Arrays.asList(f.keepers));
             f.transition = null;
             retire(f);
         }
@@ -1228,6 +1263,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
             n.owner = owner;
             n.lastOccupied = last;
             n.wanted = true; // until the next match says otherwise, so no grace starts in between
+            n.keepers = keepers.toArray(new UUID[0]); // M8f f2: until the next match
             regions.add(n);
             for (long k : n.tileKeys()) {
                 byTile.put(k, n);
@@ -1408,6 +1444,11 @@ public final class AirflowRegions implements AirflowSections.Listener {
     }
 
     private void service(Region r, long now) {
+        if (r.slot != null && (r.keepersSent != r.keepers || r.keepersSlot != r.slot)) {
+            r.slot.owners(r.keepers); // M8f f2
+            r.keepersSent = r.keepers;
+            r.keepersSlot = r.slot;
+        }
         if (r.occupied || r.wanted) {
             r.emptySince = -1;
         } else if (r.emptySince < 0) {
@@ -1564,7 +1605,8 @@ public final class AirflowRegions implements AirflowSections.Listener {
                 table, lattice[0], w[0], w[1], cells.stream().mapToInt(Integer::intValue).toArray(),
                 watts.stream().mapToDouble(Double::doubleValue).toArray(),
                 limits.stream().mapToDouble(Double::doubleValue).toArray(), any ? saved : null, now,
-                lattice, tops, WeatherConfig.airflowHeatDiffusivity(), WeatherConfig.airflowSourceVelocityRadius());
+                lattice, tops, WeatherConfig.airflowHeatDiffusivity(), WeatherConfig.airflowSourceVelocityRadius(),
+                WeatherConfig.airflowNearRadius(), WeatherConfig.airflowFarGate()); // M8f f3: the tiers
         r.spec = spec;
         if (recorder != null) {
             recorder.regionBuilt(r.id, spec, false);

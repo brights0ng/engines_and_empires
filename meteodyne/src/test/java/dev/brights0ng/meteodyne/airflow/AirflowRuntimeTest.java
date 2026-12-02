@@ -1,5 +1,6 @@
 // Written by Claude (GreedyFluids M7b b3); edited by Claude (M7d d2: saves).
 // Edited by Claude: runaways are marked Diverged, errors are not (2026-11-21).
+// Edited by Claude: the budget, shared by player, with steps that take time on a test clock (M8f f2).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -10,7 +11,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import dev.brights0ng.greedyfluids.region.AirFrame;
 import dev.brights0ng.meteodyne.airflow.AirflowRuntime.Slot;
@@ -371,5 +374,142 @@ class AirflowRuntimeTest {
         assertTrue(runtime.stop(), "stop joins the thread");
         assertFalse(runtime.alive());
         assertSame(Status.RETIRED, s.status(), "a stopped runtime drops its regions");
+    }
+
+    // M8f f2: the budget
+
+    static final long MS = 1_000_000L, TICK = 50 * MS;
+
+    /** M8f f2: a fake whose steps take wall time on the test's clock: {@code cost} ns, or {@code heldCost} when held. */
+    static final class Costly extends Fake {
+        final AtomicLong clock;
+        final long cost, heldCost;
+        boolean holdNext;
+        int held;
+
+        Costly(String name, AtomicLong clock, long cost, long heldCost) {
+            super(name, new ArrayList<>());
+            this.clock = clock;
+            this.cost = cost;
+            this.heldCost = heldCost;
+        }
+
+        @Override
+        public void holdNextStep() {
+            holdNext = true;
+        }
+
+        @Override
+        public void step() {
+            super.step();
+            log.clear();
+            clock.addAndGet(holdNext ? heldCost : cost);
+            held += holdNext ? 1 : 0;
+            holdNext = false;
+        }
+    }
+
+    /**
+     * M8f f2: the air thread on the test clock until {@code until}, ns: the server ticks every 50 ms of wall time, the
+     * thread works while it has work and otherwise waits for the next tick. Returns the oldest frame {@code watched}
+     * showed at any point, s.
+     */
+    private static double simulate(AirflowRuntime rt, AtomicLong clock, long until, Slot watched) {
+        double oldest = 0;
+        while (clock.get() < until) {
+            long tick = clock.get() / TICK;
+            rt.tick(tick);
+            if (watched != null && watched.frame() != null) {
+                oldest = Math.max(oldest, (tick - watched.frame().tick()) * AirflowRuntime.TICK_SECONDS);
+            }
+            if (!rt.runOnce()) {
+                clock.set((tick + 1) * TICK);
+            }
+        }
+        return oldest;
+    }
+
+    @Test
+    void withoutABudgetNothingIsHeld() {
+        AtomicLong clock = new AtomicLong();
+        AirflowRuntime rt = new AirflowRuntime((s, e) -> failed.add(s), clock::get);
+        Costly c = new Costly("c", clock, 400 * MS, 80 * MS);
+        Slot s = rt.create(() -> c);
+        s.owners(UUID.randomUUID());
+        simulate(rt, clock, 30_000 * MS, null);
+        assertEquals(0, s.forced());
+        assertFalse(s.limited());
+        assertEquals(0.8, s.demand(), 0.01, "400 ms per 0.5 s step");
+        assertEquals(0, c.held);
+    }
+
+    @Test
+    void overTheBudgetTheCostlyPlayersRegionHoldsItsFlowAndTheCheapOneStaysFresh() {
+        AtomicLong clock = new AtomicLong();
+        AirflowRuntime rt = new AirflowRuntime((s, e) -> failed.add(s), clock::get);
+        rt.budget(0.5);
+        Costly cheap = new Costly("cheap", clock, 10 * MS, 10 * MS), costly = new Costly("costly", clock, 400 * MS,
+                80 * MS);
+        Slot sa = rt.create(() -> cheap), sb = rt.create(() -> costly);
+        sa.owners(UUID.randomUUID());
+        sb.owners(UUID.randomUUID());
+        simulate(rt, clock, 30_000 * MS, null);
+        long busyA = sa.busyNanos(), busyB = sb.busyNanos();
+        int held0 = costly.held, steps0 = costly.steps;
+        double oldest = simulate(rt, clock, 60_000 * MS, sa);
+        assertTrue(rt.overBudget());
+        assertFalse(sa.limited(), "the cheap player is within their slice");
+        assertEquals(0, sa.forced());
+        assertTrue(oldest <= 1.0, "the cheap region's frame stays fresh: " + oldest + " s at worst");
+        assertTrue(sb.limited());
+        assertEquals(0.48, sb.allowance(), 0.01, "the costly player gets what the cheap one leaves");
+        double shareB = (sb.busyNanos() - busyB) / 30e9, shareA = (sa.busyNanos() - busyA) / 30e9;
+        assertEquals(0.48, shareB, 0.03, "the costly region keeps to its allowance");
+        assertTrue(shareA + shareB <= 0.52, "the thread keeps to the budget: " + (shareA + shareB));
+        // 0.48 of a core is 240 ms a 0.5 s step: half its steps full (400 ms) and half held (80 ms)
+        double heldShare = (double) (costly.held - held0) / (costly.steps - steps0);
+        assertEquals(0.5, heldShare, 0.1, "half its steps hold the flow");
+        assertEquals(0, sb.drops(), "held steps keep it in time");
+        assertTrue(sb.lag() < 1, "held steps keep it in time: " + sb.lag());
+    }
+
+    @Test
+    void belowTheFloorARegionLagsAndDropsItsBacklog() {
+        AtomicLong clock = new AtomicLong();
+        AirflowRuntime rt = new AirflowRuntime((s, e) -> failed.add(s), clock::get);
+        rt.budget(0.2);
+        Costly cheap = new Costly("cheap", clock, 10 * MS, 10 * MS), costly = new Costly("costly", clock, 400 * MS,
+                200 * MS);
+        Slot sa = rt.create(() -> cheap), sb = rt.create(() -> costly);
+        sa.owners(UUID.randomUUID());
+        sb.owners(UUID.randomUUID());
+        simulate(rt, clock, 30_000 * MS, null);
+        long busyB = sb.busyNanos();
+        double oldest = simulate(rt, clock, 90_000 * MS, sa);
+        assertTrue(oldest <= 1.0, "the cheap region's frame stays fresh: " + oldest + " s at worst");
+        assertEquals(0.18, sb.allowance(), 0.01);
+        assertTrue(sb.drops() > 0, "held steps alone cost more than its allowance, so it drops its backlog");
+        assertEquals(0.18, (sb.busyNanos() - busyB) / 60e9, 0.03, "and keeps to its allowance");
+    }
+
+    @Test
+    void aRegionKeptByTwoPlayersHasTwoSlicesAndOneInItsGraceTakesWhatIsLeft() {
+        AtomicLong clock = new AtomicLong();
+        AirflowRuntime rt = new AirflowRuntime((s, e) -> failed.add(s), clock::get);
+        rt.budget(0.6);
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
+        Costly one = new Costly("one", clock, 400 * MS, 80 * MS), two = new Costly("two", clock, 400 * MS, 80 * MS),
+                grace = new Costly("grace", clock, 50 * MS, 50 * MS);
+        Slot s1 = rt.create(() -> one), s2 = rt.create(() -> two), sg = rt.create(() -> grace);
+        s1.owners(a);
+        s2.owners(b, c);
+        simulate(rt, clock, 20_000 * MS, null);
+        assertEquals(0.2, s1.allowance(), 0.01, "one player's slice: a third of the budget");
+        assertEquals(0.4, s2.allowance(), 0.01, "two players' slices");
+        assertEquals(0, sg.allowance(), 1e-9, "the owners use the whole budget, so nothing is left for the grace");
+        assertTrue(sg.limited());
+        long stepsG = grace.steps;
+        simulate(rt, clock, 40_000 * MS, null);
+        assertEquals(stepsG, grace.steps, "allowed nothing, the region in its grace waits");
     }
 }
