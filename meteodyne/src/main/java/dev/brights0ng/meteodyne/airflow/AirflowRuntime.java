@@ -306,9 +306,8 @@ public final class AirflowRuntime {
     private volatile boolean stopping;
     private volatile Thread thread;
     private volatile long busyNanos;
-    /** M8f f2: the budget, share of one core (infinite: none), and how it is shared over the owners' slices. */
+    /** M8f f2: the budget, share of one core (infinite: none). */
     private volatile double budget = Double.POSITIVE_INFINITY;
-    private volatile AirflowShares.Rule rule = AirflowShares.Rule.SAME_FRACTION;
     private volatile boolean over;
     private final LongSupplier clock;
     private long sharedAt;
@@ -404,11 +403,6 @@ public final class AirflowRuntime {
     /** M8f f2: the budget, share of one core (infinite: none). */
     public double budget() {
         return budget;
-    }
-
-    /** M8f f2: sets how the budget is shared over the owners' slices (tests and the profile). */
-    void rule(AirflowShares.Rule r) {
-        rule = r;
     }
 
     /** M8f f2: whether the regions wanted more than the budget at the last share-out. */
@@ -555,7 +549,7 @@ public final class AirflowRuntime {
         for (int i = 0; i < ids.length; i++) {
             want[i] = byOwner.get(ids[i]);
         }
-        double[] got = AirflowShares.allot(want, b, rule);
+        double[] got = AirflowShares.allot(want, b);
         Map<UUID, Double> fraction = new LinkedHashMap<>();
         double left = b;
         for (int i = 0; i < ids.length; i++) {
@@ -566,7 +560,7 @@ public final class AirflowRuntime {
         for (int i = 0; i < graceWant.length; i++) {
             graceWant[i] = demandNs(grace.get(i));
         }
-        double[] graceGot = AirflowShares.allot(graceWant, Math.max(0, left), rule);
+        double[] graceGot = AirflowShares.allot(graceWant, Math.max(0, left));
         for (Slot s : running) {
             double d = demandNs(s), a;
             UUID[] o = s.owners;
