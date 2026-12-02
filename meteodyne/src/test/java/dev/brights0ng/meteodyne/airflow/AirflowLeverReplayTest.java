@@ -4,6 +4,8 @@
 // c4: the weather sent, per 10 s; M8e: the fixed walls' surface, FILM and CONV, and the air's mean and hottest at the
 // end; M8e4: FILM and CONV gone with the surface choice, K0 and K3 for the keep-fine radius, OMEGA12 for the heat
 // sweeps' relaxation; M8f f0: step time by phase, and boxes and error by distance from players and stand-ins).
+// Edited by Claude (M8f f1: the far-tier levers FARR*, FARG*, FARF*, FARALL*, readers from the recording's bodies, and the
+// far tier's 30 s time-averaged error).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -58,6 +60,16 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  * (8, 16, 24, 32 blocks) from the nearest player or stand-in (the recording's body heat), the share of air within r,
  * the share of boxes whose centre lies beyond r, and the error against REF within r (mean, p99, indoor mean) and beyond
  * it (mean, indoor mean): decision 66's two tiers.
+ * <p>M8f f1 (report-only): the far-tier levers. Each reads the recording's players and stand-ins as readers at the near
+ * tier's radius, 16 blocks (decision 69; none until the first are sent, so the whole region starts far), and beyond it:
+ * <ul>
+ *   <li>FARR4, FARR0: the source-velocity radius 4 or 0 instead of 12;</li>
+ *   <li>FARG05, FARG10: the thermal gate 0.5 or 1 °C instead of 0.25;</li>
+ *   <li>FARF2, FARF4: no box finer than 2 or 4 cells where the cells allow it;</li>
+ *   <li>FARALL2, FARALL4: radius 0, gate 1 °C and the floor 2 or 4 together.</li>
+ * </ul>
+ * With REF, the far tier's worst 30 s time-averaged error (mean, indoor mean; cells beyond 16 blocks at each window's
+ * end) is reported beside the 10 s bins.
  * <p>Runs only with {@code -Pmeteodyne.airflowLevers=<names, comma-separated>} (DEFAULT and TWIN always run) and
  * {@code -Pmeteodyne.airflowReplay=<background.gfbg>}, {@code -Pmeteodyne.airflowReplayRegions=<one id>}; optional
  * {@code -Pmeteodyne.airflowReplayVariants=<one input variant>} (RECORDED, or WIND with
@@ -70,7 +82,24 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 class AirflowLeverReplayTest {
 
     enum Lever { DEFAULT, TWIN, BG, CG, CGS2, CGS4, CGS8, CGS12, CGS16, CGS24, GATE05, GATE10, EPSU1, EPSU2, HOLDFLOW,
-        K0, K3, OMEGA12, REFTWIN, REF }
+        K0, K3, OMEGA12, FARR4, FARR0, FARG05, FARG10, FARF2, FARF4, FARALL2, FARALL4, REFTWIN, REF }
+
+    /** M8f f1: the near tier's radius, blocks (decision 69). */
+    static final double TIER_RADIUS = 16;
+
+    /** M8f f1: whether a lever reads the recording's bodies as readers (the far-tier levers). */
+    static boolean tiered(Lever lever) {
+        return lever.name().startsWith("FAR");
+    }
+
+    /** M8f f1: a Bodies send's positions (x, y, z, watts packed) as readers (x, y, z packed), region metres. */
+    static double[] readers(double[] xyzw) {
+        double[] r = new double[xyzw.length / 4 * 3];
+        for (int i = 0; i < xyzw.length / 4; i++) {
+            System.arraycopy(xyzw, 4 * i, r, 3 * i, 3);
+        }
+        return r;
+    }
 
     /**
      * The keep-fine cube radius around fixed walls facing air a lever builds its region with, cells (M8e); negative:
@@ -106,6 +135,14 @@ class AirflowLeverReplayTest {
             case EPSU2 -> m.setVelocityThreshold(2.0);
             case HOLDFLOW -> m.setAdaptiveHold(0.5, AirRegion.HOLD_DELTA_T);
             case OMEGA12 -> m.setThermalRelaxation(1.2);
+            case FARR4 -> m.setFarTier(4, Double.NaN, 1);
+            case FARR0 -> m.setFarTier(0, Double.NaN, 1);
+            case FARG05 -> m.setFarTier(-1, 0.5, 1);
+            case FARG10 -> m.setFarTier(-1, 1.0, 1);
+            case FARF2 -> m.setFarTier(-1, Double.NaN, 2);
+            case FARF4 -> m.setFarTier(-1, Double.NaN, 4);
+            case FARALL2 -> m.setFarTier(0, 1.0, 2);
+            case FARALL4 -> m.setFarTier(0, 1.0, 4);
             case REF, REFTWIN -> {
                 m.setThermalVelocityGate(Double.NaN);
                 m.setVelocityHold(AirRegion.HOLD_REFRESH, 0, AirRegion.HOLD_WAKE);
@@ -114,6 +151,9 @@ class AirflowLeverReplayTest {
                 }
             }
             default -> { }
+        }
+        if (tiered(lever)) {
+            m.setReaders(new double[0], TIER_RADIUS); // M8f f1: all far until the first bodies are sent
         }
     }
 
@@ -130,6 +170,8 @@ class AirflowLeverReplayTest {
         double[] sumWindow, sumAll;
         int samplesWindow, samplesAll;
         double avgMean, avgP99, avgIndoor, allMean, allP99, allIndoor;
+        /** M8f f1: the far tier's worst 30 s time-averaged error against REF: mean, indoor mean. */
+        double avgFarMean, avgFarIndoor;
         /** M8f f0: step time by phase over the summary, ms (in {@code PHASES}' order); full and held steps, wall time. */
         final double[] phaseMs = new double[PHASES.length];
         long fullSteps, heldStepsCounted, fullNanos, heldNanos;
@@ -286,6 +328,11 @@ class AirflowLeverReplayTest {
                 if (events.get(next) instanceof AirflowBackgroundLog.Bodies b) {
                     bodies = b.xyzw();
                     anyBodies |= b.xyzw().length > 0;
+                    for (Run r : runs) {
+                        if (tiered(r.lever)) {
+                            r.model.region().mesh().setReaders(readers(b.xyzw()), TIER_RADIUS); // M8f f1
+                        }
+                    }
                 }
                 Object event = AirflowReplayTest.event(events.get(next++), nx, nz, now, build, variant);
                 if (event != null) {
@@ -323,8 +370,8 @@ class AirflowLeverReplayTest {
                     r.samplesAll++;
                 }
                 if (runs.get(0).samplesWindow >= AVERAGE_WINDOW) {
-                    averageError(runs, AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background()),
-                            false);
+                    byte[] cls = AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background());
+                    averageError(runs, cls, farOnly(cls, bodies, ref.model.region().grid(), nx, ny, nz), false);
                 }
             }
             if (ref.model.time() < binEnd - 1e-9) {
@@ -398,7 +445,7 @@ class AirflowLeverReplayTest {
             binRows.add(row.toString());
             binEnd += AirflowReplayTest.BIN;
         }
-        averageError(runs, AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background()), true);
+        averageError(runs, AirflowReplayTest.classes(ref.model.region().grid(), ref.model.region().background()), null, true);
 
         String name = "levers-" + id + "-" + variant
                 + (variant == Variant.WIND ? String.format(Locale.ROOT, "%.0f", AirflowReplayTest.WIND_SPEED) : "")
@@ -458,6 +505,17 @@ class AirflowLeverReplayTest {
             for (Run r : runs) {
                 out.add(String.format(Locale.ROOT, "| %s | %.3f / %.3f / %.3f | %.3f / %.3f / %.3f |", r.lever, r.avgMean,
                         r.avgP99, r.avgIndoor, r.allMean, r.allP99, r.allIndoor));
+            }
+            // M8f f1: the far tier's time-averaged error
+            out.add("");
+            out.add(String.format(Locale.ROOT, "**f1: the far tier's time-averaged error against REF** (°C; cells beyond %.0f "
+                    + "blocks of every player and stand-in at each window's end): mean / indoor mean of |T̄ − T̄_REF| over "
+                    + "%d s windows, the worst window. TWIN's is the noise floor.", TIER_RADIUS, AVERAGE_WINDOW));
+            out.add("");
+            out.add("| Lever | Far tier, " + AVERAGE_WINDOW + " s means, worst window: mean / indoor |");
+            out.add("|---|---|");
+            for (Run r : runs) {
+                out.add(String.format(Locale.ROOT, "| %s | %.3f / %.3f |", r.lever, r.avgFarMean, r.avgFarIndoor));
             }
         }
         // M8f f0: step time by phase, and the distance split
@@ -560,6 +618,18 @@ class AirflowLeverReplayTest {
     /** Seconds per window of the time-averaged error. */
     static final int AVERAGE_WINDOW = 30;
 
+    /** M8f f1: the classes with every cell within the near tier's radius of a body removed (-1). */
+    static byte[] farOnly(byte[] classes, double[] bodies, CellGrid3D grid, int nx, int ny, int nz) {
+        byte[] far = classes.clone();
+        float[] d = distances(bodies, grid, nx, ny, nz);
+        for (int c = 0; c < far.length; c++) {
+            if (d[c] <= TIER_RADIUS) {
+                far[c] = -1;
+            }
+        }
+        return far;
+    }
+
     /** M8f f0: the distance from (x, y, z), region metres, to the nearest body, blocks; +∞ with none. */
     static double nearest(double[] bodies, double x, double y, double z) {
         double best = Double.POSITIVE_INFINITY;
@@ -601,9 +671,10 @@ class AirflowLeverReplayTest {
 
     /**
      * Scores each run's time-averaged field against REF's: the current window's (keeping the worst, then clearing it),
-     * or, when {@code whole}, the whole summary's (a partial last window counts if it has at least half a window).
+     * or, when {@code whole}, the whole summary's (a partial last window counts if it has at least half a window). M8f
+     * f1: a window also scores the far tier's cells ({@code farClasses}; null skips it).
      */
-    private static void averageError(List<Run> runs, byte[] classes, boolean whole) {
+    private static void averageError(List<Run> runs, byte[] classes, byte[] farClasses, boolean whole) {
         Run truth = runs.stream().filter(x -> x.lever == Lever.REF).findFirst().orElse(null);
         if (truth == null || truth.sumWindow == null) {
             return;
@@ -612,10 +683,16 @@ class AirflowLeverReplayTest {
         float[] t = mean(truth.sumWindow, truth.samplesWindow), all = mean(truth.sumAll, truth.samplesAll);
         for (Run r : runs) {
             if (windowCounts && r.samplesWindow > 0) {
-                double[] e = drift(t, mean(r.sumWindow, r.samplesWindow), classes);
+                float[] avg = mean(r.sumWindow, r.samplesWindow);
+                double[] e = drift(t, avg, classes);
                 r.avgMean = Math.max(r.avgMean, e[0]);
                 r.avgP99 = Math.max(r.avgP99, e[1]);
                 r.avgIndoor = Math.max(r.avgIndoor, e[2]);
+                if (farClasses != null) {
+                    double[] f = drift(t, avg, farClasses);
+                    r.avgFarMean = Math.max(r.avgFarMean, f[0]);
+                    r.avgFarIndoor = Math.max(r.avgFarIndoor, f[2]);
+                }
             }
             java.util.Arrays.fill(r.sumWindow, 0);
             r.samplesWindow = 0;
