@@ -1,4 +1,5 @@
 // Written by Claude (GreedyFluids M9a).
+// Edited by Claude (M9a): S3's hold under S1's room A; its cheap test also checks room A's region.
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -69,8 +70,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * GreedyFluids M9a: the test ships ({@link ShipScenes}) under LEGACY, as the reference AIRFLOW on ships (part b) is
  * read against.
  * <ul>
- *   <li>Always on, one cheap test per scene: it builds, and LEGACY gives its source rooms a region on that ship (S3
- *       has no source: it builds, its chests hold bread and its hatch is shut).</li>
+ *   <li>Always on, one cheap test per scene: it builds, and LEGACY gives its source rooms a region on that ship (S3:
+ *       room A over the hold; and its chests hold bread and its hatch is shut).</li>
  *   <li>Report-only, with {@code -Pmeteodyne.shipScenes} (a generator that makes nothing without it): every scene
  *       in every flight state (moored, cruising at 4 and 12 m/s, turning, in a hangar) runs LEGACY for 10 minutes of
  *       game time and writes {@code legacy-<scene>-<state>.json} (each room's mean offset over its air cells, S2's
@@ -193,10 +194,11 @@ public final class ShipSceneGameTests {
                         kind.id + ": LEGACY gives the source at " + src + " a region on its ship");
             }
             if (kind == Kind.S3_HOLD) {
-                BlockState hatch = ShipScenes.get(ship, 0, 0, 0);
+                BlockPos h = ShipScenes.S3_HATCH;
+                BlockState hatch = ShipScenes.get(ship, h.getX(), h.getY(), h.getZ());
                 helper.assertTrue(hatch.getBlock() instanceof TrapDoorBlock && !hatch.getValue(TrapDoorBlock.OPEN),
                         "s3-hold: the hatch is a shut trapdoor: " + hatch);
-                var be = ship.getPlot().getEmbeddedLevelAccessor().getBlockEntity(new BlockPos(-3, -3, -3));
+                var be = ship.getPlot().getEmbeddedLevelAccessor().getBlockEntity(ShipScenes.S3_CHEST);
                 helper.assertTrue(be instanceof Container c && c.getItem(0).is(Items.BREAD),
                         "s3-hold: the chest holds bread");
             }

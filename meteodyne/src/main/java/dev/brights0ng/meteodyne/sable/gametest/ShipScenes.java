@@ -1,4 +1,5 @@
 // Written by Claude (GreedyFluids M9a). The spawn, set, plot and remove helpers follow HeatShipGameTests' pattern.
+// Edited by Claude (M9a): S3's hold moved under S1's heated room A (Bright, 2026-12-02).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.util.ArrayList;
@@ -53,8 +54,8 @@ import net.minecraft.world.level.block.state.properties.SlabType;
  *       pane windows, a lit furnace in room A, open deck around them.</li>
  *   <li>S2 engine room: a 5×3×5 stone-brick room with a lit furnace sharing one wall with a 5×3×5 plank cabin; an open
  *       trapdoor hatch in the engine room's roof onto the deck.</li>
- *   <li>S3 cargo hold: 7×3×7 under the deck, chests and barrels holding bread, a shut trapdoor hatch to the deck; no
- *       source.</li>
+ *   <li>S3 cargo hold: S1, with a 7×3×7 hold under the deck directly beneath its heated room A (Bright,
+ *       2026-12-02), chests and barrels holding bread, a shut trapdoor hatch in the deck (room A's floor).</li>
  *   <li>S4 large ship: an 80×16 hull 12 high (a closed space below the deck), three cabins along the deck, lit
  *       furnaces in the end two.</li>
  * </ul>
@@ -357,26 +358,34 @@ public final class ShipScenes {
                 List.of(fire), bounds, "engine", "cabin", null);
     }
 
-    /** S3: a 7×3×7 plank hold under an 11×11 railed deck, chests and barrels of bread, a shut trapdoor hatch. */
+    /** S3's shut hatch, in the deck under room A, and one of its chests (relative positions). */
+    public static final BlockPos S3_HATCH = new BlockPos(-2, 0, 1), S3_CHEST = new BlockPos(-6, -3, -3);
+
+    /**
+     * S3: S1 (deck, rooms, furnace in room A) with a 7×3×7 plank hold under the deck directly beneath room A (centred
+     * on it: x -6..0, z -3..3), chests and barrels of bread, a shut trapdoor hatch in the deck, which is room A's floor
+     * there (the hold lies wholly under room A's footprint).
+     */
     private static Scene s3(ServerSubLevel ship) {
-        Box bounds = new Box(-5, -4, -5, 5, 1, 5);
-        Box hold = new Box(-3, -3, -3, 3, -1, 3);
-        fill(ship, new Box(-4, -4, -4, 4, -4, 4), PLANKS);
+        Scene top = s1(ship);
+        Box bounds = new Box(-8, -4, -5, 8, 4, 5);
+        Box hold = new Box(-6, -3, -3, 0, -1, 3);
+        fill(ship, new Box(-7, -4, -4, 1, -4, 4), PLANKS);
         walls(ship, hold, PLANKS);
-        fill(ship, new Box(-5, 0, -5, 5, 0, 5), PLANKS);
-        set(ship, 0, 0, 0, hatch(false));
-        rail(ship, -5, 5, -5, 5, 1);
-        int[][] chests = {{-3, -3, -3}, {-3, -3, 3}, {-3, -3, 0}};
+        set(ship, S3_HATCH.getX(), S3_HATCH.getY(), S3_HATCH.getZ(), hatch(false));
+        int[][] chests = {{-6, -3, -3}, {-6, -3, 3}, {-6, -3, 0}};
         for (int[] c : chests) {
             set(ship, c[0], c[1], c[2], Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.EAST));
             bread(ship, c[0], c[1], c[2]);
         }
-        int[][] barrels = {{3, -3, -3}, {3, -3, 3}, {3, -2, -3}, {3, -3, 0}};
+        int[][] barrels = {{0, -3, -3}, {0, -3, 3}, {0, -2, -3}, {0, -3, 0}};
         for (int[] c : barrels) {
             set(ship, c[0], c[1], c[2], Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.FACING, Direction.UP));
             bread(ship, c[0], c[1], c[2]);
         }
-        return new Scene(Kind.S3_HOLD, ship, List.of(new Room("hold", hold)), List.of(), bounds, null, null, "hold");
+        List<Room> rooms = new ArrayList<>(top.rooms());
+        rooms.add(new Room("hold", hold));
+        return new Scene(Kind.S3_HOLD, ship, List.copyOf(rooms), top.sources(), bounds, null, null, "hold");
     }
 
     /**
