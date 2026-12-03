@@ -1,4 +1,4 @@
-// Written by Claude (M9b).
+// Written by Claude (M9b). Edited by Claude: bodies, and stand-ins for the live region (M9c).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.List;
@@ -31,6 +31,15 @@ public final class AirflowShipRun {
 
         public AirflowRuntime runtime() {
             return regions.runtime();
+        }
+
+        /** Puts a stand-in at world point {@code feet} (a body for a ship's region when it is aboard). */
+        public void standIn(String name, net.minecraft.world.phys.Vec3 feet) {
+            regions.addStandIn(name, feet);
+        }
+
+        public void removeStandIn(String name) {
+            regions.removeStandIn(name);
         }
 
         /** Stops the manager and the air thread; the engine back to LEGACY. */
@@ -87,6 +96,23 @@ public final class AirflowShipRun {
     public AirflowShipRun weather(double backgroundT, double windX, double windZ) {
         background = backgroundT;
         model.apply(List.of(new AirflowRegionModel.Weather(backgroundT, windX, windZ)));
+        return this;
+    }
+
+    /**
+     * Sends the bodies at plot points {@code middles} (each body's middle), {@link AirflowSources#PLAYER_WATTS} each,
+     * as the live region is sent them; none clears them.
+     */
+    public AirflowShipRun bodies(List<net.minecraft.world.phys.Vec3> middles) {
+        double[] xyzw = new double[middles.size() * 4];
+        for (int i = 0; i < middles.size(); i++) {
+            net.minecraft.world.phys.Vec3 m = middles.get(i);
+            xyzw[i * 4] = m.x - spec.x0();
+            xyzw[i * 4 + 1] = m.y - spec.y0();
+            xyzw[i * 4 + 2] = m.z - spec.z0();
+            xyzw[i * 4 + 3] = AirflowSources.PLAYER_WATTS;
+        }
+        model.apply(List.of(new AirflowRegionModel.Bodies(xyzw)));
         return this;
     }
 

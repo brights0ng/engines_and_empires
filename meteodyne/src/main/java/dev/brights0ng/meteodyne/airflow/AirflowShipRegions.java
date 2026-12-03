@@ -1,4 +1,5 @@
-// Written by Claude (M9b). Edited by Claude: the readers' outside air and the region at a plot point (M9c).
+// Written by Claude (M9b). Edited by Claude: the readers' outside air and the region at a plot point; bodies aboard,
+// the near and far tiers (M9c).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -10,12 +11,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.function.Supplier;
 
 import dev.brights0ng.meteodyne.Meteodyne;
 import dev.brights0ng.meteodyne.climate.Temperature;
 import dev.brights0ng.meteodyne.heat.world.HeatShips;
 import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.rain.WeatherConfig;
+import dev.brights0ng.meteodyne.ships.Ships;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -41,6 +44,11 @@ import net.minecraft.world.phys.Vec3;
  *       left; at once when its ship is removed. Nothing is saved (part d): a ship reopened starts fresh.</li>
  *   <li><b>Edits:</b> block edits and sources in the box go to the region at the end of the tick. One that changes the
  *       bounds or the OUTSIDE set rebuilds it from its own save instead: its heat kept, its air's motion from still.</li>
+ *   <li><b>Bodies (M9c):</b> every {@link AirflowRegions#WEATHER_TICKS} ticks, the players and stand-ins aboard (their
+ *       body's world point carried into the plot, {@code Ships.plotPoint}; one kept in the plot as it is) heat the
+ *       region at {@link AirflowSources#PLAYER_WATTS} each, as in the world's tiles, and are its readers: the near and
+ *       far tiers ({@code [heat] airflowNearRadius}, {@code airflowFarGate}) as the world's tiles have them, every cell
+ *       far until the first bodies come.</li>
  * </ul>
  */
 public final class AirflowShipRegions implements AirflowSections.Listener {
@@ -74,6 +82,8 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         private long emptySince = -1, built = -1, retryAt = -1;
         private double sentT = Double.NaN, sentWindX, sentWindZ;
         private double airT = Double.NaN;
+        private boolean hadBodies;
+        private int bodiesSent;
         private boolean geometryChanged;
         private final Long2ObjectOpenHashMap<AirflowSources.Power> driven = new Long2ObjectOpenHashMap<>();
         private final List<Object> pending = new ArrayList<>();
@@ -138,6 +148,11 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             return airT;
         }
 
+        /** How many bodies it was last sent (M9c). */
+        public int bodiesSent() {
+            return bodiesSent;
+        }
+
         /** The spec it was last built from. */
         AirflowRegionModel.Spec spec() {
             return spec;
@@ -170,6 +185,8 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     private final ServerLevel level;
     private final AirflowRuntime runtime;
     private final AirflowSections sections;
+    /** The stand-ins' world positions (the world's manager keeps them). */
+    private final Supplier<List<Vec3>> standIns;
     private final List<Region> regions = new ArrayList<>();
     private final Map<Object, Region> byShip = new IdentityHashMap<>();
     /** Every slot made here, until the runtime and its save queue let it go: their saves are not the world's. */
@@ -179,10 +196,12 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     private int nextId = 1;
     private long opened, retired, rebuilt, removedRetired, graceRetired;
 
-    AirflowShipRegions(ServerLevel level, AirflowRuntime runtime, AirflowSections sections) {
+    AirflowShipRegions(ServerLevel level, AirflowRuntime runtime, AirflowSections sections,
+                       Supplier<List<Vec3>> standIns) {
         this.level = level;
         this.runtime = runtime;
         this.sections = sections;
+        this.standIns = standIns;
     }
 
     /** The section keys of a box, in {@link AirflowRegionModel.Spec#sections} order. */
@@ -457,6 +476,7 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
                 if ((now - r.built) % AirflowRegions.WEATHER_TICKS == 0) {
                     weather(r);
                     pollDriven(r);
+                    bodies(r);
                 }
             }
             default -> {
@@ -616,14 +636,15 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         r.outside = mask;
         long now = level.getGameTime();
         AirflowSaved.Section[] over = saved == null ? null : AirflowShipCells.savedOver(saved, r.box());
-        // No tiers (nearRadius 0): bodies aboard are part c, and without them every cell would stay far
+        // The tiers (M9c): the bodies aboard are the readers
         AirflowRegionModel.Spec spec = new AirflowRegionModel.Spec(r.x0, r.y0, r.z0, r.nx, r.ny, r.nz, codes, table,
                 a[0], a[1], a[2], cells.stream().mapToInt(Integer::intValue).toArray(),
                 watts.stream().mapToDouble(Double::doubleValue).toArray(),
                 limits.stream().mapToDouble(Double::doubleValue).toArray(), over, now, null, null,
-                WeatherConfig.airflowHeatDiffusivity(), WeatherConfig.airflowSourceVelocityRadius(), 0,
-                WeatherConfig.airflowFarGate(), mask);
+                WeatherConfig.airflowHeatDiffusivity(), WeatherConfig.airflowSourceVelocityRadius(),
+                WeatherConfig.airflowNearRadius(), WeatherConfig.airflowFarGate(), mask);
         r.spec = spec;
+        r.hadBodies = true; // a new build has none: the next send says so even if it is empty
         return () -> AirflowRegionModel.build(spec);
     }
 
@@ -645,6 +666,44 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             r.sentWindZ = a[2];
             r.geometryChanged = false;
             r.slot.post(new AirflowRegionModel.Weather(r.sentT, r.sentWindX, r.sentWindZ));
+        }
+    }
+
+    /**
+     * Sends a running region the body heat of the players and stand-ins aboard (M9c), as the world's tiles do
+     * ({@code AirflowRegions.bodies}): each body's middle, 0.9 above its feet, in the plot.
+     */
+    private void bodies(Region r) {
+        AirflowRegionModel.Spec s = r.spec;
+        List<Double> xyzw = new ArrayList<>();
+        for (ServerPlayer p : level.players()) {
+            if (!p.isSpectator()) {
+                body(r, s, p.position().add(0, 0.9, 0), xyzw);
+            }
+        }
+        for (Vec3 at : standIns.get()) {
+            body(r, s, at.add(0, 0.9, 0), xyzw);
+        }
+        if (!xyzw.isEmpty() || r.hadBodies) {
+            r.hadBodies = !xyzw.isEmpty();
+            r.bodiesSent = xyzw.size() / 4;
+            r.slot.post(new AirflowRegionModel.Bodies(xyzw.stream().mapToDouble(Double::doubleValue).toArray()));
+        }
+    }
+
+    /** Adds a body at world (or plot) point {@code at} if it is in the region's box, region-relative. */
+    private void body(Region r, AirflowRegionModel.Spec s, Vec3 at, List<Double> xyzw) {
+        Vec3 plot = Ships.get().inPlot(level, BlockPos.containing(at)) ? at
+                : Ships.get().plotPoint(level, at.x, at.y, at.z);
+        if (plot == null) {
+            return;
+        }
+        double x = plot.x - s.x0(), y = plot.y - s.y0(), z = plot.z - s.z0();
+        if (x >= 0 && y >= 0 && z >= 0 && x < s.nx() && y < s.ny() && z < s.nz()) {
+            xyzw.add(x);
+            xyzw.add(y);
+            xyzw.add(z);
+            xyzw.add(AirflowSources.PLAYER_WATTS);
         }
     }
 

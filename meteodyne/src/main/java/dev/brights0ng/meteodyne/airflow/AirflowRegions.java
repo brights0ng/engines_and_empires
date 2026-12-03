@@ -14,6 +14,7 @@
 // Edited by Claude: each region's keepers (players and stand-ins) go to its slot for the air thread's budget, and the
 // budget from [heat] (GreedyFluids M8f f2, decisions 67, 71, 72).
 // Edited by Claude: the ships' regions run beside the tiles, on the same air thread; their saves are not written (M9b).
+// Edited by Claude: the stand-ins go to the ships' regions as bodies (M9c).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -732,7 +733,8 @@ public final class AirflowRegions implements AirflowSections.Listener {
     void start() {
         sections = AirflowSections.open(level);
         sections.addListener(this);
-        ships = new AirflowShipRegions(level, runtime, sections);
+        ships = new AirflowShipRegions(level, runtime, sections, // M9c: the stand-ins aboard are bodies too
+                () -> standIns.values().stream().map(StandIn::pos).toList());
         sections.addListener(ships);
         runtime.start();
     }

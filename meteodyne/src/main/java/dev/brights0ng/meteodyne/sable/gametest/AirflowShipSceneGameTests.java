@@ -461,6 +461,58 @@ public final class AirflowShipSceneGameTests {
         });
     }
 
+    /**
+     * S1 moored: a stand-in in room B (shut door, no source) is sent to the live region as a body, and a body there
+     * warms room B over the same minute without one (copies of the live region, as the always-on checks).
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_bodies",
+            timeoutTicks = 2000)
+    public static void s1ABodyAboardWarmsItsRoom(GameTestHelper helper) {
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        ServerLevel level = helper.getLevel();
+        Vec3 feet = InstrumentReadings.worldPoint(level, Vec3.atCenterOf(at(l, 3, 1, 0))).add(0, -0.5, 0);
+        l.session().standIn("m9c-body", feet);
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                l.session().removeStandIn("m9c-body");
+                close(helper, l);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, l.ship(), l.at());
+            }
+            if (!done[0] && helper.getTick() >= 1990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    helper.assertTrue(running(r), "waiting for S1's region");
+                    helper.assertTrue(r.bodiesSent() == 1, "waiting for the stand-in aboard to be sent as a body");
+                })
+                .thenExecute(() -> {
+                    try {
+                        AirflowShipRegions.Region r = l.region();
+                        Vec3 middle = Vec3.atCenterOf(at(l, 3, 1, 0)).add(0, 0.4, 0);
+                        AirflowShipRun with = AirflowShipRun.of(r, 0, 0).bodies(List.of(middle)).until(CHECK_SECONDS);
+                        AirflowShipRun without = AirflowShipRun.of(r, 0, 0).until(CHECK_SECONDS);
+                        Box b = room(l.scene(), "roomB");
+                        double w = mean(with, l.ship(), b), n = mean(without, l.ship(), b);
+                        Meteodyne.LOGGER.info("M9c body s1 room B over {} s: with a body {} without {}", CHECK_SECONDS,
+                                fmt(w), fmt(n));
+                        helper.assertTrue(w > n + 0.1, "s1: a body aboard warms room B: " + w + " vs " + n);
+                        sound(helper, "s1 body", r, with, without);
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
+    }
+
     /** S3 moored: food in a chest in the hold reads the hold's air. */
     @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_readers_s3",
             timeoutTicks = 2000)
