@@ -1,3 +1,4 @@
+// Edited by Claude: ships, plotBounds (a ship's air region, M9b).
 package dev.brights0ng.meteodyne.sable;
 
 import java.util.List;
@@ -96,6 +97,27 @@ final class SableHeatShips implements HeatShips {
         b[3] = Math.min(b[3], max.getMaxBlockX());
         b[5] = Math.min(b[5], max.getMaxBlockZ());
         return b[3] - b[0] >= 2 && b[5] - b[2] >= 2 ? b : null;
+    }
+
+    @Override
+    public List<Object> ships(ServerLevel level) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) {
+            return List.of();
+        }
+        List<Object> out = new java.util.ArrayList<>();
+        for (ServerSubLevel ship : container.getAllSubLevels()) {
+            if (!ship.isRemoved()) {
+                out.add(ship);
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public int[] plotBounds(Object handle) {
+        BoundingBox3ic b = ((SubLevel) handle).getPlot().getBoundingBox();
+        return b.volume() > 0 ? new int[] {b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()} : null;
     }
 
     @Override

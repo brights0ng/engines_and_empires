@@ -10,6 +10,7 @@
 // Edited by Claude: holdNextStep, the air thread's forced hold over budget (M8f f2, decision 71).
 // Edited by Claude: the save's weight and the fresh-merge rule for the region manager (M8e4, decision 63).
 // Edited by Claude: the near and far tiers, readers from the bodies sent (M8f f3, decisions 66, 69, 70).
+// Edited by Claude: OUTSIDE cells from the spec, a ship's open air (M9b).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -121,12 +122,23 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
      * {@code sourceRadius} is how far from a heat source the air's motion always counts, cells
      * ({@code [heat] airflowSourceVelocityRadius}). {@code nearRadius} is the near tier's radius around each body
      * (players and stand-ins), m ({@code [heat] airflowNearRadius}; 0: no tiers, all air near), and {@code farGate}
-     * the far tier's thermal gate beyond it, C ({@code [heat] airflowFarGate}; M8f f3).
+     * the far tier's thermal gate beyond it, C ({@code [heat] airflowFarGate}; M8f f3). {@code outside} (M9b, a
+     * ship's region; null for none) marks the region cells that are OUTSIDE ({@link AirflowShipCells}), by region cell
+     * index: the open air around a ship, an open boundary at the background's pressure, wind and temperature.
      */
     record Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
                 AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
                 double[] sourceWatts, double[] sourceLimits, AirflowSaved.Section[] saved, long now, float[] lattice,
-                int[] tops, double kappa, int sourceRadius, double nearRadius, double farGate) {
+                int[] tops, double kappa, int sourceRadius, double nearRadius, double farGate, boolean[] outside) {
+        /** As above, with no OUTSIDE cells (the world's tiles). */
+        Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
+             AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
+             double[] sourceWatts, double[] sourceLimits, AirflowSaved.Section[] saved, long now, float[] lattice,
+             int[] tops, double kappa, int sourceRadius, double nearRadius, double farGate) {
+            this(x0, y0, z0, nx, ny, nz, sections, table, backgroundT, windX, windZ, sourceCells, sourceWatts,
+                    sourceLimits, saved, now, lattice, tops, kappa, sourceRadius, nearRadius, farGate, null);
+        }
+
         /** As above, without tiers (every cell near: replays and tests that set their own). */
         Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
              AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
@@ -173,7 +185,8 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
         /** This spec with another cell table (M8e: replays comparing fixed-wall surfaces). */
         Spec withTable(AirflowCells.Table other) {
             return new Spec(x0, y0, z0, nx, ny, nz, sections, other, backgroundT, windX, windZ, sourceCells,
-                    sourceWatts, sourceLimits, saved, now, lattice, tops, kappa, sourceRadius, nearRadius, farGate);
+                    sourceWatts, sourceLimits, saved, now, lattice, tops, kappa, sourceRadius, nearRadius, farGate,
+                    outside);
         }
     }
 
@@ -452,6 +465,15 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
             for (int k = 0; k < nsz; k++) {
                 for (int i = 0; i < nsx; i++) {
                     spec.sections()[(j * nsz + k) * nsx + i].writeTo(grid, 16 * i, 16 * j, 16 * k, spec.table());
+                }
+            }
+        }
+        // M9b: a ship's open air is OUTSIDE, set after the sections and before the sources, borders and region
+        if (spec.outside() != null) {
+            int nx = spec.nx(), nz = spec.nz();
+            for (int c = 0; c < spec.outside().length; c++) {
+                if (spec.outside()[c] && grid.type(c % nx, c / (nx * nz), c / nx % nz) == CellType.AIR) {
+                    grid.setOutside(c % nx, c / (nx * nz), c / nx % nz);
                 }
             }
         }
