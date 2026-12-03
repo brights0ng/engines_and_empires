@@ -16,6 +16,7 @@
 // Edited by Claude: the ships' regions run beside the tiles, on the same air thread; their saves are not written (M9b).
 // Edited by Claude: the stand-ins go to the ships' regions as bodies; a body aboard a ship neither heats nor anchors the
 // world's tiles (M9c).
+// Edited by Claude: the ships' saves are written into their plot chunks (M9d).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -1789,8 +1790,9 @@ public final class AirflowRegions implements AirflowSections.Listener {
     private void writeSaves() {
         long now = level.getGameTime();
         for (AirflowRuntime.Save s; (s = runtime.pollSave()) != null; ) {
-            if (ships != null && ships.takeSave(s)) {
-                continue; // a ship's: not written into chunks (M9b; part d saves ships)
+            AirflowShipRegions.SaveFate fate = ships == null ? AirflowShipRegions.SaveFate.NOT_SHIP : ships.takeSave(s);
+            if (fate == AirflowShipRegions.SaveFate.DROP) {
+                continue; // its ship was removed for good (M9d)
             }
             if (s.slot().diverged()) {
                 continue; // packed before its slot ran away, and its tile's saves are being dropped (2026-11-21)
