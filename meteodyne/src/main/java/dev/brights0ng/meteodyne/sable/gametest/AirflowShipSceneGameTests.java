@@ -2,6 +2,7 @@
 // Edited by Claude: S2 asserts the engine room's ordering, not flow through its lone hatch (M9b, decision 16).
 // Edited by Claude: test ships held level and still; the hangar roof built once the ship has bounds; diagnostics in the
 // report (M9b follow-up).
+// Edited by Claude: the readers aboard read the ship's region (M9c).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -22,6 +23,11 @@ import dev.brights0ng.meteodyne.Meteodyne;
 import dev.brights0ng.meteodyne.airflow.AirflowRuntime;
 import dev.brights0ng.meteodyne.airflow.AirflowShipRegions;
 import dev.brights0ng.meteodyne.airflow.AirflowShipRun;
+import dev.brights0ng.meteodyne.airflow.AirflowTemperatures;
+import dev.brights0ng.meteodyne.climate.MeteodyneTemperature;
+import dev.brights0ng.meteodyne.climate.PersonClimate;
+import dev.brights0ng.meteodyne.climate.Temperature;
+import dev.brights0ng.meteodyne.instrument.InstrumentReadings;
 import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Box;
 import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Kind;
 import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Room;
@@ -38,6 +44,10 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestGenerator;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.TestFunction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -330,6 +340,145 @@ public final class AirflowShipSceneGameTests {
             Meteodyne.LOGGER.info("M9b AIRFLOW s3 check {} s: roomA {} hold {} | box {} | {} boxes, {} ms/step,"
                             + " residual {}", CHECK_SECONDS, fmt(a), fmt(hold), java.util.Arrays.toString(r.box()),
                     run.boxes(), fmt(run.stepMs()), run.residual());
+        });
+    }
+
+    // ---- the readers (M9c) ----
+
+    /** How far a reader aboard may read from the frame at its point, C (the readers' outside air is not the ship's). */
+    private static final double READER_TOLERANCE = 0.5;
+    /** How warm room A's air must be over the ship's outside air before the readers are read, C. */
+    private static final double WARM = 0.5;
+
+    /** The live frame's air at a plot point, C (LIVE), or NaN. */
+    private static double frame(ServerLevel level, Vec3 plot) {
+        AirflowTemperatures.Reading r = AirflowTemperatures.at(level, plot.x, plot.y, plot.z);
+        return r != null && r.source() == AirflowTemperatures.Source.LIVE ? r.celsius() : Double.NaN;
+    }
+
+    /** One row of the reader table, logged: frame air, the reader's reading, the difference. */
+    private static void row(String reader, double frame, double reading) {
+        Meteodyne.LOGGER.info("M9c reader {}: frame {} reading {} difference {}", reader, fmt(frame), fmt(reading),
+                fmt(reading - frame));
+    }
+
+    /** Runs {@code body} once the region runs and room A (scene block {@code warm}) is {@link #WARM} over outside. */
+    private static void whenWarm(GameTestHelper helper, Live l, BlockPos warm, Consumer<AirflowShipRegions.Region> body) {
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                close(helper, l);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, l.ship(), l.at());
+            }
+            if (!done[0] && helper.getTick() >= 1990) {
+                cleanup.run();
+            }
+        });
+        Vec3 p = Vec3.atCenterOf(at(l, warm.getX(), warm.getY(), warm.getZ()));
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    helper.assertTrue(running(r), "waiting for the ship's region to run");
+                    double f = frame(helper.getLevel(), p);
+                    helper.assertTrue(f - r.outsideT() > WARM, "waiting for room A to warm: " + f + " over "
+                            + r.outsideT());
+                })
+                .thenExecute(() -> {
+                    try {
+                        body.accept(l.region());
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * S1 moored: a thermometer in room A, a person standing in it (their body in the world, carried into the plot)
+     * read the ship's air; one on the deck reads the background, and none outside the ship reads the ship's frame.
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_readers_s1",
+            timeoutTicks = 2000)
+    public static void s1ReadersAboardReadTheShipsAirAndTheDeckReadsTheBackground(GameTestHelper helper) {
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        ServerLevel level = helper.getLevel();
+        whenWarm(helper, l, new BlockPos(-3, 2, 0), r -> {
+            double outside = r.outsideT();
+            // A thermometer mounted in room A (stored in the plot)
+            Vec3 thermo = Vec3.atCenterOf(at(l, -3, 2, 0));
+            double f = frame(level, thermo), t = InstrumentReadings.temperature(level, thermo);
+            row("s1 thermometer room A", f, t);
+            helper.assertTrue(f - outside > WARM, "s1: room A is warm: " + f + " over " + outside);
+            helper.assertTrue(Math.abs(t - f) < READER_TOLERANCE, "s1: the thermometer reads the frame: " + t
+                    + " vs " + f);
+
+            // A person in room A: their body in the world, carried into the plot
+            Vec3 feet = InstrumentReadings.worldPoint(level, Vec3.atCenterOf(at(l, -3, 1, 0))).add(0, -0.5, 0);
+            Player person = helper.makeMockPlayer(GameType.SURVIVAL);
+            person.setPos(feet);
+            PersonClimate.Sample felt = PersonClimate.sample(level, person);
+            Vec3 body = Vec3.atCenterOf(at(l, -3, 1, 0)).add(0, -0.5 + 0.9, 0);
+            double fb = frame(level, body);
+            double air = Temperature.at(level, BlockPos.containing(feet.add(0, 0.9, 0)));
+            row("s1 person room A", fb, air + felt.roomC());
+            helper.assertTrue(felt.roomC() > WARM, "s1: the person feels room A's warmth: " + felt.roomC());
+            helper.assertTrue(Math.abs(air + felt.roomC() - fb) < READER_TOLERANCE,
+                    "s1: the person reads the frame: " + (air + felt.roomC()) + " vs " + fb);
+
+            // On the deck (OUTSIDE): the background, in the plot and held in the world
+            Vec3 deck = Vec3.atCenterOf(at(l, 0, 2, 4));
+            AirflowTemperatures.Reading dr = AirflowTemperatures.at(level, deck.x, deck.y, deck.z);
+            helper.assertTrue(dr.source() == AirflowTemperatures.Source.BACKGROUND,
+                    "s1: the deck reads the background: " + dr);
+            double deckAir = MeteodyneTemperature.INSTANCE.air(level, BlockPos.containing(deck));
+            double deckT = InstrumentReadings.temperature(level, deck);
+            row("s1 thermometer deck", deckAir, deckT);
+            helper.assertTrue(deckT == deckAir, "s1: the deck's thermometer reads the outside air: " + deckT + " vs "
+                    + deckAir);
+            Vec3 deckWorld = InstrumentReadings.worldPoint(level, deck);
+            Player onDeckPerson = helper.makeMockPlayer(GameType.SURVIVAL); // a sample is cached per person
+            onDeckPerson.setPos(deckWorld.add(0, -0.9, 0));
+            PersonClimate.Sample onDeck = PersonClimate.sample(level, onDeckPerson);
+            row("s1 person deck", 0, onDeck.roomC());
+            helper.assertTrue(onDeck.roomC() == 0, "s1: on the deck a person feels no room: " + onDeck.roomC());
+
+            // Beside the ship, out of its bounds: nothing of its frame
+            Vec3 beside = InstrumentReadings.worldPoint(level, thermo).add(0, 0, 20);
+            double room = MeteodyneTemperature.INSTANCE.room(level, beside);
+            Player besidePerson = helper.makeMockPlayer(GameType.SURVIVAL);
+            besidePerson.setPos(beside.add(0, -0.9, 0));
+            PersonClimate.Sample out = PersonClimate.sample(level, besidePerson);
+            row("s1 beside the ship", 0, room);
+            helper.assertTrue(room == 0 && out.roomC() == 0, "s1: beside the ship no reader reads its frame: " + room
+                    + ", " + out.roomC());
+            Meteodyne.LOGGER.info("M9c readers s1: outside {} (Temperature.at at the ship's world centre)",
+                    fmt(outside));
+        });
+    }
+
+    /** S3 moored: food in a chest in the hold reads the hold's air. */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_readers_s3",
+            timeoutTicks = 2000)
+    public static void s3FoodInTheHoldReadsTheHoldsAir(GameTestHelper helper) {
+        Live l = open(helper, Kind.S3_HOLD, 0, 0);
+        ServerLevel level = helper.getLevel();
+        whenWarm(helper, l, new BlockPos(-3, 2, 0), r -> {
+            // FoodTemperature's sum: the provider's air at the chest's block, its room at the block's centre
+            BlockPos chest = at(l, ShipScenes.S3_CHEST.getX(), ShipScenes.S3_CHEST.getY(), ShipScenes.S3_CHEST.getZ());
+            Vec3 c = Vec3.atCenterOf(chest);
+            double f = frame(level, c);
+            double food = MeteodyneTemperature.INSTANCE.air(level, chest) + MeteodyneTemperature.INSTANCE.room(level, c);
+            row("s3 food in the hold", f, food);
+            helper.assertTrue(!Double.isNaN(f), "s3: the chest reads the hold's live air");
+            helper.assertTrue(Math.abs(food - f) < READER_TOLERANCE, "s3: the food reads the frame: " + food + " vs "
+                    + f);
+            double a = frame(level, Vec3.atCenterOf(at(l, -3, 2, 0)));
+            helper.assertTrue(food < a, "s3: the hold is cooler than room A: " + food + " vs " + a);
         });
     }
 

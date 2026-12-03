@@ -1,4 +1,5 @@
 // Edited by Claude: in airflow mode mobs and position checks read airflow's offset (GreedyFluids M7e).
+// Edited by Claude: a mob aboard a ship reads its region at its plot point (M9c).
 package dev.brights0ng.enginesandempires.weather.climate.compat;
 
 import java.util.function.Function;
@@ -49,9 +50,14 @@ public class ClimateTempModifier extends TempModifier {
             }
             mc += ColdSweatCompat.toMc(felt);
         } else if (Double.isFinite(celsius) && entity.level() instanceof ServerLevel server) {
-            // In airflow mode the room is airflow's offset (GreedyFluids M7e); a ship's grid has none there
+            // In airflow mode the room is airflow's offset (GreedyFluids M7e): a block query in a ship's plot reads
+            // there as it is, a mob aboard at its block carried into the plot (M9c)
+            net.minecraft.world.phys.Vec3 own = net.minecraft.world.phys.Vec3.atCenterOf(entity.blockPosition());
+            dev.brights0ng.meteodyne.ships.Ships ships = dev.brights0ng.meteodyne.ships.Ships.get();
+            net.minecraft.world.phys.Vec3 plot = ships.inPlot(server, entity.blockPosition()) ? own
+                    : ships.plotPoint(server, own.x, own.y, own.z);
             double airflow = dev.brights0ng.meteodyne.airflow.AirflowTemperatures.offset(server,
-                    net.minecraft.world.phys.Vec3.atCenterOf(entity.blockPosition()));
+                    plot != null ? plot : own);
             HeatWorld heat = HeatWorld.of(server);
             if (!Double.isNaN(airflow)) {
                 mc += ColdSweatCompat.toMc(airflow);

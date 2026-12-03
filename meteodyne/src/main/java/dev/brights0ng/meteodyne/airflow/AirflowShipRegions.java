@@ -1,4 +1,4 @@
-// Written by Claude (M9b).
+// Written by Claude (M9b). Edited by Claude: the readers' outside air and the region at a plot point (M9c).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -73,6 +73,7 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         private AirflowRuntime.Slot ownerSlot;
         private long emptySince = -1, built = -1, retryAt = -1;
         private double sentT = Double.NaN, sentWindX, sentWindZ;
+        private double airT = Double.NaN;
         private boolean geometryChanged;
         private final Long2ObjectOpenHashMap<AirflowSources.Power> driven = new Long2ObjectOpenHashMap<>();
         private final List<Object> pending = new ArrayList<>();
@@ -126,6 +127,15 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
 
         public double sentWindZ() {
             return sentWindZ;
+        }
+
+        /**
+         * The outside air the readers' offset is taken from, C (M9c): {@code Temperature.at} at the ship's world
+         * centre ({@link AirflowShipRegions#airNow}), as last read (at its build, then every
+         * {@link AirflowRegions#WEATHER_TICKS} ticks); NaN before its first build.
+         */
+        public double outsideT() {
+            return airT;
         }
 
         /** The spec it was last built from. */
@@ -200,6 +210,20 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     /** The ship's region, or null. */
     public Region regionOf(Object ship) {
         return byShip.get(ship);
+    }
+
+    /**
+     * The region whose box holds plot point (x, y, z), or null (M9c). Its slot may not be running yet; a reader
+     * checks.
+     */
+    public Region regionAt(double x, double y, double z) {
+        int bx = (int) Math.floor(x), by = (int) Math.floor(y), bz = (int) Math.floor(z);
+        for (Region r : regions) {
+            if (r.contains(bx, by, bz)) {
+                return r;
+            }
+        }
+        return null;
     }
 
     /** Regions opened, retired (of them: ships removed, graces run out) and rebuilt by edits so far. */
@@ -584,6 +608,7 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             }
         }
         double[] a = airNow(r);
+        r.airT = a[0];
         r.sentT = a[0];
         r.sentWindX = a[1];
         r.sentWindZ = a[2];
@@ -609,6 +634,7 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     /** Sends the background and wind when either moved a step (or the geometry changed the follow weights). */
     private void weather(Region r) {
         double[] a = airNow(r);
+        r.airT = a[0];
         boolean moved = Math.abs(a[0] - r.sentT) >= AirflowRegions.BACKGROUND_STEP;
         if (moved || r.geometryChanged
                 || Math.hypot(a[1] - r.sentWindX, a[2] - r.sentWindZ) >= AirflowRegions.WIND_STEP) {
