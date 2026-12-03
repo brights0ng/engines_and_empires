@@ -3,6 +3,7 @@
 // Updated by Claude: GreedyFluids, pinned in vendor/maven, required at runtime and bundled jar-in-jar (GreedyFluids M7b).
 // Updated by Claude: the local-air scene properties are gone with the local-air domains (GreedyFluids M7f f3).
 // Updated by Claude: the airflow scenarios, soaks and their scene left out of the release jar (GreedyFluids M8a).
+// Edited by Claude (M9a): the opt-in ship scene reports (-Pmeteodyne.shipScenes) and ShipScenes out of the jar.
 plugins {
     id 'eae.mod-conventions'
 }
@@ -89,6 +90,18 @@ neoForge {
                     systemProperty key, project.property(key).toString()
                 }
             }
+            // GreedyFluids M9a (Claude): -Pmeteodyne.shipScenes runs the report-only ship scenes
+            // (ShipSceneGameTests.reports; LEGACY per scene and flight state, and d2), which make no tests without it;
+            // -Pmeteodyne.shipScenesSnapshots=<scans folder> adds d2 on the scanner snapshots. Reports in build/m9a.
+            // The ship tests need Sable, which this bare run doesn't load: run them in the core-less run (it passes the
+            // same properties) or the aggregate.
+            if (project.hasProperty('meteodyne.shipScenes')) {
+                systemProperty 'meteodyne.shipScenes', project.property('meteodyne.shipScenes').toString()
+                systemProperty 'meteodyne.shipScenesOutput', layout.buildDirectory.dir('m9a').get().asFile.absolutePath
+                if (project.hasProperty('meteodyne.shipScenesSnapshots')) {
+                    systemProperty 'meteodyne.shipScenesSnapshots', project.property('meteodyne.shipScenesSnapshots').toString()
+                }
+            }
         }
     }
 }
@@ -137,4 +150,6 @@ tasks.named('jar', Jar) {
     // convention's *GameTests suffix (M7f), and AirflowScene is the scene builder only they use.
     exclude('**/airflow/AirflowScene.class', '**/airflow/AirflowScene$*.class', '**/airflow/AirflowScenarios.class',
             '**/airflow/AirflowScenarios$*.class', '**/airflow/AirflowSoaks.class', '**/airflow/AirflowSoaks$*.class')
+    // GreedyFluids M9a: ShipScenes builds the ship scene tests' ships, and only they use it.
+    exclude('**/sable/gametest/ShipScenes.class', '**/sable/gametest/ShipScenes$*.class')
 }
