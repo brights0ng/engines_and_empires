@@ -1,4 +1,4 @@
-// Edited by Claude: ships, plotBounds (a ship's air region, M9b); watchRemovals, plotChunks (its saves, M9d).
+// Edited by Claude: ships, plotBounds (a ship's air region, M9b); watchRemovals, plotChunks, gone (its saves, M9d).
 package dev.brights0ng.meteodyne.sable;
 
 import java.util.List;
@@ -158,6 +158,12 @@ final class SableHeatShips implements HeatShips {
             to = ref;
         }
         to.set(removed);
+    }
+
+    /** Added by Claude (M9d). */
+    @Override
+    public boolean gone(Object handle) {
+        return ((SubLevel) handle).isRemoved();
     }
 
     /** Added by Claude (M9d). */

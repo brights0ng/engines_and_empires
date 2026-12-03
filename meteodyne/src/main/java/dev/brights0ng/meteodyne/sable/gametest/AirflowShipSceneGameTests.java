@@ -4,6 +4,7 @@
 // report (M9b follow-up).
 // Edited by Claude: the readers aboard read the ship's region (M9c).
 // Edited by Claude: a ship's air saved in its plot chunks: reloaded, flown away and back, reassembled (M9d).
+// Edited by Claude: S4 cut into tiles, its border against the uncut hull, and merged under LINKED (M9d).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -21,6 +22,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import dev.brights0ng.meteodyne.Meteodyne;
+import dev.brights0ng.meteodyne.airflow.AirflowMerge;
 import dev.brights0ng.meteodyne.airflow.AirflowRuntime;
 import dev.brights0ng.meteodyne.airflow.AirflowShipRegions;
 import dev.brights0ng.meteodyne.airflow.AirflowShipRun;
@@ -643,8 +645,9 @@ public final class AirflowShipSceneGameTests {
                     AirflowShipRegions.Region r = l.ships().regionOf(ship[0]);
                     double after = liveA(level, ship[0], r);
                     Meteodyne.LOGGER.info("M9d reload s1: room A live {} saved {} | reloaded chunk {} | reopened live"
-                            + " {} restored {}", fmt(before[0]), fmt(before[1]), fmt(before[2]), fmt(after),
-                            r.restored());
+                            + " {} restored {} | outside {} sent {} | chunk now {}", fmt(before[0]), fmt(before[1]),
+                            fmt(before[2]), fmt(after), r.restored(), fmt(r.outsideT()), fmt(r.sentT()),
+                            fmt(AirflowShipRun.saved(level, a)));
                     helper.assertTrue(r.restored(), "s1: the reopened region is built from its save");
                     helper.assertTrue(after > 0.5 * before[1], "s1: room A is still warm: " + after + " (saved "
                             + before[1] + ")");
@@ -833,6 +836,198 @@ public final class AirflowShipSceneGameTests {
                     cleanup.run();
                 })
                 .thenSucceed();
+    }
+
+    // ---- big ships (M9d) ----
+
+    /** Game time the S4 border gate steps, s. */
+    private static final double S4_SECONDS = 300;
+    /** The test heater below S4's deck, west of the cut between x -9 and -8 (5 blocks from it). */
+    private static final BlockPos S4_HEATER = new BlockPos(-14, 1, 0);
+    /** The most S4's tiles' combined budget may miss by with no exchange terms (the brief's 0.5 %). */
+    private static final double S4_COMBINED = 0.005;
+
+    /**
+     * S4 with one heater: its cabins' furnaces put out, a lit furnace below the deck at {@link #S4_HEATER};
+     * its tiles grouped by {@code mode}.
+     */
+    private static Live openS4(GameTestHelper helper, AirflowMerge.Mode mode) {
+        Live l = open(helper, Kind.S4_LARGE, 0, 0);
+        forceS4(helper, l.ship(), true);
+        l.ships().mergeForTests(mode);
+        for (BlockPos fire : l.scene().sources()) { // put out: the same block (a block taken away can split the ship)
+            ShipScenes.set(l.ship(), fire.getX(), fire.getY(), fire.getZ(), ShipScenes.get(l.ship(), fire.getX(),
+                    fire.getY(), fire.getZ()).setValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT, false));
+        }
+        ShipScenes.set(l.ship(), S4_HEATER.getX(), S4_HEATER.getY(), S4_HEATER.getZ(),
+                Blocks.FURNACE.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.AbstractFurnaceBlock.LIT, true));
+        return l;
+    }
+
+    /**
+     * Holds S4 loaded (or lets it go): Sable unloads a ship that reaches a world chunk not loaded enough to tick, and
+     * the test cell's chunks don't reach the ends of its 80-long hull. A force-load ticket keeps it.
+     */
+    private static void forceS4(GameTestHelper helper, ServerSubLevel ship, boolean force) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(helper.getLevel());
+        if (force) {
+            container.addForceLoadTicket(ship,
+                    dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType.COMMAND_FORCED,
+                    net.minecraft.util.Unit.INSTANCE);
+        } else {
+            container.removeForceLoadTicket(ship,
+                    dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType.COMMAND_FORCED,
+                    net.minecraft.util.Unit.INSTANCE);
+        }
+    }
+
+    /** Runs {@code body} once all of S4's regions run, then cleans up (as {@link #whenRunning}) and lets go of its chunks. */
+    private static void whenAllRunning(GameTestHelper helper, Live l,
+                                       Consumer<List<AirflowShipRegions.Region>> body) {
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                forceS4(helper, l.ship(), false);
+                close(helper, l);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, l.ship(), l.at());
+            }
+            if (!done[0] && helper.getTick() >= 1990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    List<AirflowShipRegions.Region> rs = l.ships().regionsOf(l.ship());
+                    helper.assertTrue(!rs.isEmpty() && rs.stream().allMatch(AirflowShipSceneGameTests::running),
+                            "waiting for the ship's regions to run: " + rs.size());
+                })
+                .thenExecute(() -> {
+                    try {
+                        body.accept(l.ships().regionsOf(l.ship()));
+                    } catch (RuntimeException e) {
+                        Meteodyne.LOGGER.error("M9d AIRFLOW s4: the check threw", e);
+                        throw e;
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /** A box's mean offset over its air cells, each read from the run whose box holds it, C. */
+    private static double mean(List<AirflowShipRun> runs, ServerSubLevel ship, Box in) {
+        double sum = 0;
+        int n = 0;
+        for (int y = in.y0(); y <= in.y1(); y++) {
+            for (int z = in.z0(); z <= in.z1(); z++) {
+                for (int x = in.x0(); x <= in.x1(); x++) {
+                    if (!ShipScenes.isAir(ship, x, y, z)) {
+                        continue;
+                    }
+                    BlockPos p = ShipScenes.plot(ship, x, y, z);
+                    for (AirflowShipRun run : runs) {
+                        if (run.contains(p)) {
+                            sum += run.t(p) - run.background();
+                            n++;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return n == 0 ? Double.NaN : sum / n;
+    }
+
+    /**
+     * S4 cut at the tile border (merging off; the brief's gate): its 80-long hull is two running tiles along x, the
+     * cut through the space below the deck between x -9 and -8, with one heater west of it. Its tiles stepped together
+     * for {@link #S4_SECONDS} against the uncut hull from the same spec: the border carries 5–47 % of the heater's
+     * energy, the tiles' combined budget closes within 0.5 % with no exchange terms (theirs cancel), and the rooms' means
+     * either side of the cut are reported, cut and uncut.
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_s4_cut", timeoutTicks = 2000)
+    public static void s4CutAtTheTileBorderCarriesTheHeatAcross(GameTestHelper helper) {
+        Live l = openS4(helper, AirflowMerge.Mode.OFF);
+        whenAllRunning(helper, l, rs -> {
+            int[] layout = l.ships().layoutOf(l.ship());
+            helper.assertTrue(rs.size() == 2 && layout[0] == 8 && layout[1] == 2,
+                    "S4: 8 tiles, 2 with simulated air, 2 regions: " + java.util.Arrays.toString(layout));
+            BlockPos heater = at(l, S4_HEATER.getX(), S4_HEATER.getY(), S4_HEATER.getZ());
+            List<AirflowShipRun> cut = new ArrayList<>();
+            AirflowShipRun west = null;
+            for (AirflowShipRegions.Region r : rs) {
+                AirflowShipRun run = AirflowShipRun.of(r, 0, 0);
+                cut.add(run);
+                if (run.contains(heater)) {
+                    west = run;
+                }
+            }
+            helper.assertTrue(west != null, "the heater is in a tile");
+            AirflowShipRun uncut = AirflowShipRun.of(l.ships().wholeSpec(l.ship()));
+            AirflowShipRun.together(S4_SECONDS, cut.toArray(AirflowShipRun[]::new));
+            uncut.until(S4_SECONDS);
+            double heaterJ = 0, exchange = 0;
+            for (AirflowShipRun run : cut) {
+                heaterJ += run.budget()[0];
+                exchange += run.exchanged();
+            }
+            double share = west.exchanged() / heaterJ;
+            double combined = AirflowShipRun.combinedResidual(cut.toArray(AirflowShipRun[]::new));
+            Box below = room(l.scene(), "belowDeck");
+            Box westSide = new Box(below.x0(), below.y0(), below.z0(), -9, below.y1(), below.z1());
+            Box eastSide = new Box(-8, below.y0(), below.z0(), below.x1(), below.y1(), below.z1());
+            double cutW = mean(cut, l.ship(), westSide), cutE = mean(cut, l.ship(), eastSide);
+            double uncutW = mean(uncut, l.ship(), westSide), uncutE = mean(uncut, l.ship(), eastSide);
+            StringBuilder boxes = new StringBuilder();
+            for (AirflowShipRun run : cut) {
+                boxes.append(java.util.Arrays.toString(run.box())).append(' ').append(run.boxes()).append(" boxes ")
+                        .append(String.format(Locale.ROOT, "%.2f", run.stepMs())).append(" ms/step; ");
+            }
+            Meteodyne.LOGGER.info("M9d AIRFLOW s4 cut {} s: layout {} | tiles {}| uncut {} {} boxes {} ms/step | heater"
+                            + " {} J, border {} J ({} %), sum of exchanges {} J | combined residual {}, tiles' own {}"
+                            + " {} | belowDeck west cut {} uncut {}, east cut {} uncut {}",
+                    S4_SECONDS, java.util.Arrays.toString(layout), boxes,
+                    java.util.Arrays.toString(uncut.box()), uncut.boxes(),
+                    String.format(Locale.ROOT, "%.2f", uncut.stepMs()), round(heaterJ), round(west.exchanged()),
+                    round(100 * share), round(exchange), combined, cut.get(0).residual(), cut.get(1).residual(),
+                    round(cutW), round(uncutW), round(cutE), round(uncutE));
+            helper.assertTrue(share >= 0.05 && share <= 0.47,
+                    "S4: the border carries 5-47 % of the heater's energy: " + round(100 * share) + " %");
+            helper.assertTrue(combined <= S4_COMBINED, "S4: the tiles' combined budget closes within 0.5 % with no"
+                    + " exchange terms: " + combined);
+            helper.assertTrue(cutW > cutE && uncutW > uncutE, "S4: west of the cut, by the heater, is the warmer side");
+            for (AirflowShipRun run : cut) {
+                helper.assertTrue(run.desyncs() == 0, "S4: no desyncs in the copies");
+            }
+            for (AirflowShipRegions.Region r : rs) {
+                AirflowRuntime.Slot slot = r.slot();
+                helper.assertTrue(slot.failures() == 0 && slot.counters().desyncs() == 0,
+                        "S4: the live regions never failed: " + slot.failure());
+            }
+        });
+    }
+
+    /** S4 under LINKED (decision 18): its two tiles join through the space below the deck, so they run as one region. */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_s4_linked",
+            timeoutTicks = 2000)
+    public static void s4MergesIntoOneRegionUnderLinked(GameTestHelper helper) {
+        Live l = openS4(helper, AirflowMerge.Mode.LINKED);
+        whenAllRunning(helper, l, rs -> {
+            int[] layout = l.ships().layoutOf(l.ship());
+            int[] box = rs.get(0).box();
+            Meteodyne.LOGGER.info("M9d AIRFLOW s4 linked: layout {} | region {}", java.util.Arrays.toString(layout),
+                    java.util.Arrays.toString(box));
+            helper.assertTrue(rs.size() == 1 && layout[1] == 2 && box[3] > AirflowShipRegions.MAX_X,
+                    "S4 merges into one region across its 2 tiles: " + java.util.Arrays.toString(layout) + " "
+                            + java.util.Arrays.toString(box));
+            sound(helper, "S4 linked", rs.get(0));
+        });
     }
 
     /** The manager's scan period, ticks (as {@code AirflowShipRegions.SCAN_TICKS}). */

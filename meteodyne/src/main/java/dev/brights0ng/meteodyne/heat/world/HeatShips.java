@@ -1,4 +1,5 @@
-// Edited by Claude: ships, plotBounds (a ship's air region, M9b); watchRemovals, plotChunks (its saves, M9d).
+// Edited by Claude: ships, plotBounds (a ship's air region, M9b); watchRemovals, plotChunks (its saves, M9d); gone
+// (M9d).
 package dev.brights0ng.meteodyne.heat.world;
 
 import java.util.List;
@@ -77,6 +78,14 @@ public interface HeatShips {
      * a later call replaces it, and null stops it. Added by Claude (M9d).
      */
     default void watchRemovals(ServerLevel level, java.util.function.Consumer<Object> removed) {
+    }
+
+    /**
+     * Whether the ship is gone from its level (removed or unloaded): what is read of it now is stale. Added by Claude
+     * (M9d).
+     */
+    default boolean gone(Object ship) {
+        return false;
     }
 
     /** The ship's plot chunks that are loaded. Added by Claude (M9d). */

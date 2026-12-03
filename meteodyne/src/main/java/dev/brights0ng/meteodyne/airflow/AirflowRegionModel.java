@@ -11,6 +11,7 @@
 // Edited by Claude: the save's weight and the fresh-merge rule for the region manager (M8e4, decision 63).
 // Edited by Claude: the near and far tiers, readers from the bodies sent (M8f f3, decisions 66, 69, 70).
 // Edited by Claude: OUTSIDE cells from the spec, a ship's open air (M9b).
+// Edited by Claude: a big ship's tile's cut faces from the spec (M9d).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -125,11 +126,23 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
      * the far tier's thermal gate beyond it, C ({@code [heat] airflowFarGate}; M8f f3). {@code outside} (M9b, a
      * ship's region; null for none) marks the region cells that are OUTSIDE ({@link AirflowShipCells}), by region cell
      * index: the open air around a ship, an open boundary at the background's pressure, wind and temperature.
+     * {@code faces} (M9d, a big ship's tile; null for none) are its cut faces' conditions
+     * ({@link AirflowShipCells#cutFaces}), set as the world tiles' border conditions are.
      */
     record Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
                 AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
                 double[] sourceWatts, double[] sourceLimits, AirflowSaved.Section[] saved, long now, float[] lattice,
-                int[] tops, double kappa, int sourceRadius, double nearRadius, double farGate, boolean[] outside) {
+                int[] tops, double kappa, int sourceRadius, double nearRadius, double farGate, boolean[] outside,
+                List<FaceBoundary> faces) {
+        /** As above, with no cut faces (a ship's whole region, M9b). */
+        Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
+             AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
+             double[] sourceWatts, double[] sourceLimits, AirflowSaved.Section[] saved, long now, float[] lattice,
+             int[] tops, double kappa, int sourceRadius, double nearRadius, double farGate, boolean[] outside) {
+            this(x0, y0, z0, nx, ny, nz, sections, table, backgroundT, windX, windZ, sourceCells, sourceWatts,
+                    sourceLimits, saved, now, lattice, tops, kappa, sourceRadius, nearRadius, farGate, outside, null);
+        }
+
         /** As above, with no OUTSIDE cells (the world's tiles). */
         Spec(int x0, int y0, int z0, int nx, int ny, int nz, AirflowSections.Codes[] sections,
              AirflowCells.Table table, double backgroundT, double windX, double windZ, int[] sourceCells,
@@ -186,7 +199,7 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
         Spec withTable(AirflowCells.Table other) {
             return new Spec(x0, y0, z0, nx, ny, nz, sections, other, backgroundT, windX, windZ, sourceCells,
                     sourceWatts, sourceLimits, saved, now, lattice, tops, kappa, sourceRadius, nearRadius, farGate,
-                    outside);
+                    outside, faces);
         }
     }
 
@@ -289,6 +302,11 @@ final class AirflowRegionModel implements AirflowRuntime.Model {
         borderTops = spec.tops();
         for (FaceBoundary f : AirflowBorders.conditions(nx, ny, nz, borderTops)) {
             grid.setFaceBoundary(f.side(), f.x(), f.y(), f.z(), f.boundary());
+        }
+        if (spec.faces() != null) { // M9d: a big ship's tile's cut faces
+            for (FaceBoundary f : spec.faces()) {
+                grid.setFaceBoundary(f.side(), f.x(), f.y(), f.z(), f.boundary());
+            }
         }
         region = initial == null ? new AirRegion(grid, background, null, spec.windX(), spec.windZ(), config)
                 : AirRegion.restore(grid, background, initial, spec.windX(), spec.windZ(), config);

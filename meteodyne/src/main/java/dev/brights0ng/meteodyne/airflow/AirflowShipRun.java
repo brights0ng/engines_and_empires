@@ -1,7 +1,10 @@
-// Written by Claude (M9b). Edited by Claude: bodies, and stand-ins for the live region (M9c); saves (M9d).
+// Written by Claude (M9b). Edited by Claude: bodies, and stand-ins for the live region (M9c); saves; a big ship's
+// regions stepped together, their borders read from each other (M9d).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.List;
+
+import dev.brights0ng.greedyfluids.region.AirFrame;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -99,7 +102,9 @@ public final class AirflowShipRun {
     private final AirflowRegionModel.Spec spec;
     private double background;
     private long steps, stepNanos;
-    private double sourceJ, lossJ, advectedJ, deltaJ, worstStepResidual;
+    private double sourceJ, lossJ, advectedJ, deltaJ, exchangedJ, worstStepResidual;
+    /** Its latest frame, for the runs beside it ({@link #together}). */
+    private AirFrame latest;
 
     private AirflowShipRun(AirflowRegionModel.Spec spec) {
         this.spec = spec;
@@ -116,7 +121,60 @@ public final class AirflowShipRun {
         return new AirflowShipRun(new AirflowRegionModel.Spec(s.x0(), s.y0(), s.z0(), s.nx(), s.ny(), s.nz(),
                 s.sections(), s.table(), s.backgroundT(), windX, windZ, s.sourceCells(), s.sourceWatts(),
                 s.sourceLimits(), s.saved(), s.now(), s.lattice(), s.tops(), s.kappa(), s.sourceRadius(),
-                s.nearRadius(), s.farGate(), s.outside()));
+                s.nearRadius(), s.farGate(), s.outside(), s.faces()));
+    }
+
+    /** A run of a spec built here, as {@link AirflowShipRegions#wholeSpec}'s (M9d). */
+    public static AirflowShipRun of(AirflowRegionModel.Spec spec) {
+        return new AirflowShipRun(spec);
+    }
+
+    /**
+     * Steps a ship's regions together until simulated time {@code seconds} (M9d), one step each in turn, each reading
+     * the latest frames of the runs beside it across its cut faces as the air thread does.
+     */
+    public static void together(double seconds, AirflowShipRun... runs) {
+        for (AirflowShipRun r : runs) {
+            r.latest = r.model.publish();
+            int[] a = r.box();
+            r.model.neighbours(side -> {
+                List<AirflowBorders.Beside> out = new java.util.ArrayList<>();
+                for (AirflowShipRun n : runs) {
+                    int[] b = n.box();
+                    if (n != r && n.latest != null && AirflowShipCells.touches(a, b, side)) {
+                        out.add(new AirflowBorders.Beside(n.latest, b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+                    }
+                }
+                return out;
+            });
+        }
+        boolean behind = true;
+        while (behind) {
+            behind = false;
+            for (AirflowShipRun r : runs) {
+                if (r.time() < seconds - 1e-9) {
+                    r.step();
+                    r.latest = r.model.publish();
+                    behind = true;
+                }
+            }
+        }
+    }
+
+    /**
+     * The runs' combined energy budget's residual (M9d), relative to its gross terms, with no exchange terms: what one
+     * run's borders send out the others' take in, so their sum closes as an uncut region's does.
+     */
+    public static double combinedResidual(AirflowShipRun... runs) {
+        double source = 0, loss = 0, advected = 0, delta = 0;
+        for (AirflowShipRun r : runs) {
+            source += r.sourceJ;
+            loss += r.lossJ;
+            advected += r.advectedJ;
+            delta += r.deltaJ;
+        }
+        double gross = Math.abs(source) + Math.abs(loss) + Math.abs(advected);
+        return gross == 0 ? 0 : Math.abs(delta - (source - loss - advected)) / gross;
     }
 
     /** Sends the outside air: background, C, and wind, m/s (plot frame). */
@@ -146,24 +204,40 @@ public final class AirflowShipRun {
     /** Steps until simulated time {@code seconds}; throws if anything runs away. */
     public AirflowShipRun until(double seconds) {
         while (model.time() < seconds - 1e-9) {
-            long t0 = System.nanoTime();
-            model.step();
-            stepNanos += System.nanoTime() - t0;
-            steps++;
-            var st = model.region().stats();
-            sourceJ += st.sourceEnergy;
-            lossJ += st.ambientLoss;
-            advectedJ += st.advectedOut;
-            deltaJ += st.deltaEnergy;
-            if (Double.isFinite(st.energyResidual)) {
-                worstStepResidual = Math.max(worstStepResidual, st.energyResidual);
-            }
-            String problem = model.problem();
-            if (problem != null) {
-                throw new IllegalStateException("ship region ran away at " + model.time() + " s: " + problem);
-            }
+            step();
         }
         return this;
+    }
+
+    private void step() {
+        long t0 = System.nanoTime();
+        model.step();
+        stepNanos += System.nanoTime() - t0;
+        steps++;
+        var st = model.region().stats();
+        sourceJ += st.sourceEnergy;
+        lossJ += st.ambientLoss;
+        advectedJ += st.advectedOut;
+        deltaJ += st.deltaEnergy;
+        exchangedJ += st.exchangeOut;
+        if (Double.isFinite(st.energyResidual)) {
+            worstStepResidual = Math.max(worstStepResidual, st.energyResidual);
+        }
+        String problem = model.problem();
+        if (problem != null) {
+            throw new IllegalStateException("ship region ran away at " + model.time() + " s: " + problem);
+        }
+    }
+
+    /** Heat out through its cut faces' EXCHANGE cells so far, J (M9d; negative: in from the runs beside it). */
+    public double exchanged() {
+        return exchangedJ;
+    }
+
+    /** Whether its box holds a plot block (M9d). */
+    public boolean contains(BlockPos p) {
+        int x = p.getX() - spec.x0(), y = p.getY() - spec.y0(), z = p.getZ() - spec.z0();
+        return x >= 0 && y >= 0 && z >= 0 && x < spec.nx() && y < spec.ny() && z < spec.nz();
     }
 
     public double time() {
@@ -198,12 +272,13 @@ public final class AirflowShipRun {
     }
 
     /**
-     * The energy budget's residual over the run, relative to its gross terms: |ΔE − (sources − loss − advected out)|
-     * over |sources| + |loss| + |advected out| (0 before any step).
+     * The energy budget's residual over the run, relative to its gross terms: |ΔE − (sources − loss − advected out −
+     * exchanged out)| over |sources| + |loss| + |advected out| + |exchanged out| (0 before any step; nothing is
+     * exchanged but by a big ship's tiles, M9d).
      */
     public double residual() {
-        double gross = Math.abs(sourceJ) + Math.abs(lossJ) + Math.abs(advectedJ);
-        return gross == 0 ? 0 : Math.abs(deltaJ - (sourceJ - lossJ - advectedJ)) / gross;
+        double gross = Math.abs(sourceJ) + Math.abs(lossJ) + Math.abs(advectedJ) + Math.abs(exchangedJ);
+        return gross == 0 ? 0 : Math.abs(deltaJ - (sourceJ - lossJ - advectedJ - exchangedJ)) / gross;
     }
 
     /** The worst one step's own relative residual (GreedyFluids' {@code StepStats.energyResidual}). */
