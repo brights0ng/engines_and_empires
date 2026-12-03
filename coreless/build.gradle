@@ -1,4 +1,5 @@
 // Updated by Claude: loads Empire's required outside mods.
+// Edited by Claude (M9a): passes Meteodyne's ship scene report properties.
 // The core-less combined run (split step 4b): the seven feature mods of the family together, without the core mod, and
 // what they require (Create for Seismic Surveyance, Sable for Sable Fixes, Deeper and Darker for Frontier, Empire's outside
 // mods), nothing else.
@@ -54,6 +55,17 @@ neoForge {
             // outside mods loaded (-Pcoreless.namespaces=meteodyne -Pmeteodyne.airflowSnapshots=<scans folder>).
             if (project.hasProperty('meteodyne.airflowSnapshots')) {
                 systemProperty 'meteodyne.airflowSnapshots', project.property('meteodyne.airflowSnapshots').toString()
+            }
+            // GreedyFluids M9a (Claude): Meteodyne's report-only ship scenes, which need Sable (loaded here)
+            // (-Pcoreless.namespaces=meteodyne -Pmeteodyne.shipScenes [-Pmeteodyne.shipScenesSnapshots=<scans folder>]);
+            // reports in meteodyne/build/m9a.
+            if (project.hasProperty('meteodyne.shipScenes')) {
+                systemProperty 'meteodyne.shipScenes', project.property('meteodyne.shipScenes').toString()
+                systemProperty 'meteodyne.shipScenesOutput',
+                        rootProject.file('meteodyne/build/m9a').absolutePath
+                if (project.hasProperty('meteodyne.shipScenesSnapshots')) {
+                    systemProperty 'meteodyne.shipScenesSnapshots', project.property('meteodyne.shipScenesSnapshots').toString()
+                }
             }
         }
     }
