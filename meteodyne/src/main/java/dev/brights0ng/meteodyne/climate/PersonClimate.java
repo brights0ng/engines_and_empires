@@ -127,8 +127,9 @@ public final class PersonClimate {
             Vec3 plotBody = keptInPlot
                     ? player.position().add(0, BODY_MIDDLE, 0)
                     : Ships.get().plotPoint(level, body.x, body.y, body.z);
-            // In airflow mode the room is airflow's offset (M7e); a ship's plot has none (no ship room heat there)
-            double airflow = AirflowTemperatures.offset(level, keptInPlot ? plotBody : body);
+            // In airflow mode the room is airflow's offset (M7e); aboard a ship, its region's at the body's plot point
+            // (edited by Claude, M9c)
+            double airflow = AirflowTemperatures.offset(level, plotBody != null ? plotBody : body);
             room = Double.isNaN(airflow) ? heat.roomAt(keptInPlot ? plotBody : body) : airflow;
             radiant = HeatRadiant.at(level, body, plotBody);
         }

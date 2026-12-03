@@ -1,9 +1,11 @@
 // Written by Claude (GreedyFluids M7d, the debug view; Bright, 2026-11-15); edited by Claude (M8b b4: secondaries;
 // M8b5a: the air's temperature as it is, not its offset; M8b5b: merged regions' whole boxes).
+// Edited by Claude: ships' regions sent too, in their plots, for the client to draw through the ship's pose (M9c).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -11,10 +13,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import dev.brights0ng.greedyfluids.region.AirFrame;
 import dev.brights0ng.meteodyne.Meteodyne;
 import dev.brights0ng.meteodyne.MeteodyneNetwork;
+import dev.brights0ng.meteodyne.heat.world.HeatShips;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -35,6 +39,10 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
  * A tile's cells go in parts of at most {@link #PART_CELLS} (a whole tile wouldn't fit one message), then an
  * end-of-frame message lets the client drop tiles that are gone. Operators only; debugging, so no limit on how much
  * is drawn. Server thread.
+ *
+ * <p>Ships' regions (M9c) go the same way, in their plots, with ids below 0 (the tiles' are above): each within
+ * {@link #RANGE} of the ship in the world, which the client draws them through the ship's pose, as the legacy view
+ * draws its ships' regions. A ship region not kept by a player near it is in its grace ({@link #EMPTY}).
  */
 @EventBusSubscriber(modid = Meteodyne.MODID)
 public final class AirflowView {
@@ -60,6 +68,8 @@ public final class AirflowView {
 
     private static final Set<UUID> WATCHING = ConcurrentHashMap.newKeySet();
     private static int frames;
+    /** The ship regions of the latest update by their payloads' id: where each ship is in the world (M9c). */
+    private static Map<Integer, AABB> shipBounds = Map.of();
 
     /**
      * One part of one tile in update {@code frame}: the tile's origin and size, its id and state (plus {@link #EMPTY}),
@@ -173,9 +183,23 @@ public final class AirflowView {
         if (player.level() == regions.level()) {
             Vec3 at = player.position();
             for (Payload p : tiles) {
-                double dx = Math.max(0, Math.max(p.ox() - at.x, at.x - (p.ox() + p.sx())));
-                double dy = Math.max(0, Math.max(p.oy() - at.y, at.y - (p.oy() + p.sy())));
-                double dz = Math.max(0, Math.max(p.oz() - at.z, at.z - (p.oz() + p.sz())));
+                double minX = p.ox(), minY = p.oy(), minZ = p.oz();
+                double maxX = p.ox() + p.sx(), maxY = p.oy() + p.sy(), maxZ = p.oz() + p.sz();
+                if (p.id() < 0) { // a ship's region: by where the ship is in the world
+                    AABB wb = shipBounds.get(p.id());
+                    if (wb == null) {
+                        continue;
+                    }
+                    minX = wb.minX;
+                    minY = wb.minY;
+                    minZ = wb.minZ;
+                    maxX = wb.maxX;
+                    maxY = wb.maxY;
+                    maxZ = wb.maxZ;
+                }
+                double dx = Math.max(0, Math.max(minX - at.x, at.x - maxX));
+                double dy = Math.max(0, Math.max(minY - at.y, at.y - maxY));
+                double dz = Math.max(0, Math.max(minZ - at.z, at.z - maxZ));
                 if (dx * dx + dy * dy + dz * dz <= (double) RANGE * RANGE) {
                     MeteodyneNetwork.sendTo(player, p);
                 }
@@ -202,13 +226,38 @@ public final class AirflowView {
                 state |= EMPTY;
             }
             AirflowRuntime.Frame f = slot == null ? null : slot.frame();
-            parts(out, frame, r, state, f == null ? null : f.frame());
+            parts(out, frame, r.id(), state, r.x0(), r.y0(), r.z0(), r.nx(), r.ny(), r.nz(),
+                    f == null ? null : f.frame());
         }
+        Map<Integer, AABB> bounds = new java.util.HashMap<>();
+        AirflowShipRegions ships = regions.ships();
+        for (AirflowShipRegions.Region r : ships == null ? List.<AirflowShipRegions.Region>of() : ships.regions()) {
+            AirflowRuntime.Slot slot = r.slot();
+            int state = slot == null ? READING : switch (slot.status()) {
+                case PENDING -> BUILDING;
+                case RUNNING -> r.rebuilding() ? BUILDING : RUNNING;
+                case FAILED -> FAILED;
+                case RETIRED -> READING;
+            };
+            if (!r.near()) {
+                state |= EMPTY;
+            }
+            AirflowRuntime.Frame f = (state & ~EMPTY) == RUNNING ? slot.frame() : null;
+            // The frame's own box (the spec its slot was built from); before the first build, the region's
+            AirflowRegionModel.Spec spec = r.spec();
+            int[] box = spec == null ? r.box() : new int[] {spec.x0(), spec.y0(), spec.z0(), spec.nx(), spec.ny(),
+                    spec.nz()};
+            parts(out, frame, -r.id(), state, box[0], box[1], box[2], box[3], box[4], box[5],
+                    f == null ? null : f.frame());
+            bounds.put(-r.id(), HeatShips.get().worldBounds(r.ship()));
+        }
+        shipBounds = bounds;
         return out;
     }
 
-    private static void parts(List<Payload> out, int frame, AirflowRegions.Region r, int state, AirFrame air) {
-        int nx = r.nx(), ny = r.ny(), nz = r.nz(); // up to 192 along an axis (a merged line of 3): a byte holds it
+    private static void parts(List<Payload> out, int frame, int id, int state, int ox, int oy, int oz, int nx, int ny,
+                              int nz, AirFrame air) {
+        // up to 192 along an axis (a merged line of 3): a byte holds it
         byte[] cells = new byte[PART_CELLS * CELL_BYTES];
         int count = 0, sent = 0;
         double[] vel = new double[3];
@@ -235,8 +284,8 @@ public final class AirflowView {
                             cells[b + 5 + a] = (byte) Math.max(-127, Math.min(127, Math.round(vel[a] * 10)));
                         }
                         if (++count == PART_CELLS) {
-                            out.add(new Payload(Payload.TILE, frame, r.id(), state, r.x0(), r.y0(), r.z0(), nx, ny, nz,
-                                    count, cells));
+                            out.add(new Payload(Payload.TILE, frame, id, state, ox, oy, oz, nx, ny, nz, count,
+                                    cells));
                             cells = new byte[PART_CELLS * CELL_BYTES];
                             count = 0;
                             sent++;
@@ -246,7 +295,7 @@ public final class AirflowView {
             }
         }
         if (count > 0 || sent == 0) { // a tile with nothing to show still sends its outline
-            out.add(new Payload(Payload.TILE, frame, r.id(), state, r.x0(), r.y0(), r.z0(), nx, ny, nz, count,
+            out.add(new Payload(Payload.TILE, frame, id, state, ox, oy, oz, nx, ny, nz, count,
                     java.util.Arrays.copyOf(cells, count * CELL_BYTES)));
         }
     }

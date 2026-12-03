@@ -5,6 +5,7 @@
 // Updated by Claude: [heat] airflow speed limit and tile cap (GreedyFluids M7e).
 // Updated by Claude: [heat] airflowBudget, the air thread's share of a core over budget (GreedyFluids M8f f2).
 // Updated by Claude: [heat] airflowNearRadius and airflowFarGate, the near and far tiers (GreedyFluids M8f f3).
+// Edited by Claude: the engine's comment names ships' regions (M9c).
 // Edited by Claude: [heat] airflowShipWindCap, the wind a ship's air region takes at most (M9b).
 // Updated by Claude: [heat] airflow stone conductivity and heat capacity, and heat diffusivity (GreedyFluids M7f).
 // Updated by Claude: [heat] airflowSourceVelocityRadius, how far from a heat source the air's motion is always resolved
@@ -397,7 +398,8 @@ public final class WeatherConfig {
 
     public static final ModConfigSpec.EnumValue<dev.brights0ng.meteodyne.airflow.Airflow.Engine> HEAT_ENGINE = BUILDER
             .comment("Which simulation runs the air (GreedyFluids M7). Read when the server starts: a change needs a restart.",
-                    "AIRFLOW (the default): GreedyFluids air tiles around players; ships' rooms have no room heat.",
+                    "AIRFLOW (the default): GreedyFluids air tiles around players, and a region of its own for each ship",
+                    "near a player.",
                     "LEGACY: the heat regions around placed sources, ships' rooms included.",
                     "The budget, threads and step settings below are LEGACY's.")
             .defineEnum("engine", dev.brights0ng.meteodyne.airflow.Airflow.Engine.AIRFLOW);

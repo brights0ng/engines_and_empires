@@ -14,6 +14,8 @@
 // Edited by Claude: each region's keepers (players and stand-ins) go to its slot for the air thread's budget, and the
 // budget from [heat] (GreedyFluids M8f f2, decisions 67, 71, 72).
 // Edited by Claude: the ships' regions run beside the tiles, on the same air thread; their saves are not written (M9b).
+// Edited by Claude: the stand-ins go to the ships' regions as bodies; a body aboard a ship neither heats nor anchors the
+// world's tiles (M9c).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -732,7 +734,8 @@ public final class AirflowRegions implements AirflowSections.Listener {
     void start() {
         sections = AirflowSections.open(level);
         sections.addListener(this);
-        ships = new AirflowShipRegions(level, runtime, sections);
+        ships = new AirflowShipRegions(level, runtime, sections, // M9c: the stand-ins aboard are bodies too
+                () -> standIns.values().stream().map(StandIn::pos).toList());
         sections.addListener(ships);
         runtime.start();
     }
@@ -1716,12 +1719,21 @@ public final class AirflowRegions implements AirflowSections.Listener {
         }
     }
 
-    /** Sends a running region the body heat of every player in its tile. */
+    /**
+     * Whether a body with its feet at {@code feet} belongs to the world's tiles: not aboard a ship (M9c). One aboard is
+     * in its ship's region's air ({@link AirflowShipRegions}): heating a tile too would count its heat twice, and as a
+     * reader it would make the tile's air near.
+     */
+    public boolean inWorld(Vec3 feet) {
+        return !HeatShips.get().aboard(level, feet, ABOARD_MARGIN);
+    }
+
+    /** Sends a running region the body heat of every player in its tile (not those aboard a ship, M9c). */
     private void bodies(Region r) {
         List<Double> xyzw = new ArrayList<>();
         for (ServerPlayer p : level.players()) {
             Vec3 at = p.position().add(0, 0.9, 0);
-            if (!p.isSpectator() && r.contains(at.x, at.y, at.z)) {
+            if (!p.isSpectator() && r.contains(at.x, at.y, at.z) && inWorld(p.position())) {
                 xyzw.add(at.x - r.x0);
                 xyzw.add(at.y - r.y0);
                 xyzw.add(at.z - r.z0);
@@ -1730,7 +1742,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
         }
         for (StandIn s : standIns.values()) { // M8c c4: a stand-in is warm as a player is
             Vec3 at = s.pos().add(0, 0.9, 0);
-            if (r.contains(at.x, at.y, at.z)) {
+            if (r.contains(at.x, at.y, at.z) && inWorld(s.pos())) {
                 xyzw.add(at.x - r.x0);
                 xyzw.add(at.y - r.y0);
                 xyzw.add(at.z - r.z0);
@@ -1953,7 +1965,9 @@ public final class AirflowRegions implements AirflowSections.Listener {
     private List<Anchor> playersAndStandIns(ServerLevel level) {
         List<Anchor> out = players(level);
         for (StandIn s : standIns.values()) {
-            out.add(new Anchor(s.id(), s.pos()));
+            if (inWorld(s.pos())) { // M9c: one aboard a ship anchors no tile, as a player aboard doesn't
+                out.add(new Anchor(s.id(), s.pos()));
+            }
         }
         return out;
     }
