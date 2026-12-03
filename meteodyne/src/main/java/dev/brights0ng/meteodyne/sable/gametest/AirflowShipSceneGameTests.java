@@ -1,5 +1,7 @@
 // Written by Claude (M9b).
 // Edited by Claude: S2 asserts the engine room's ordering, not flow through its lone hatch (M9b, decision 16).
+// Edited by Claude: test ships held level and still; the hangar roof built once the ship has bounds; diagnostics in the
+// report (M9b follow-up).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -28,7 +30,9 @@ import dev.brights0ng.meteodyne.wind.WindSources;
 import dev.brights0ng.paradynelib.gametest.GameTestStructures;
 import dev.brights0ng.paradynelib.wind.WindColumn;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestGenerator;
@@ -37,6 +41,9 @@ import net.minecraft.gametest.framework.TestFunction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.joml.Quaterniond;
+import org.joml.Vector3d;
+import org.joml.Vector3dc;
 
 /**
  * GreedyFluids M9b: the test ships ({@link ShipScenes}) under AIRFLOW, each ship one region in its plot
@@ -87,7 +94,7 @@ public final class AirflowShipSceneGameTests {
     // ---- helpers ----
 
     /** A scene under AIRFLOW, its region kept open, until {@link #close}. */
-    private record Live(Scene scene, AirflowShipRun.Session session, WindColumn windBefore) {
+    private record Live(Scene scene, AirflowShipRun.Session session, WindColumn windBefore, Vector3d at) {
         ServerSubLevel ship() {
             return scene.ship();
         }
@@ -107,7 +114,21 @@ public final class AirflowShipSceneGameTests {
         AirflowShipRun.Session session = AirflowShipRun.start(helper.getLevel());
         Scene scene = ShipScenes.build(helper, kind);
         session.ships().keepForTests(scene.ship(), true);
-        return new Live(scene, session, before);
+        return new Live(scene, session, before, new Vector3d(scene.ship().logicalPose().position()));
+    }
+
+    /**
+     * Holds a ship where it was spawned, level and still. A test ship has nothing holding it up: over the ticks a
+     * live region takes to build, Sable drops it and it may tumble, which turns and slows the wind against it (S3 at
+     * 12 m/s read 3.6 m/s, rolled 32 degrees). M9a's LEGACY runs read everything in the tick they were built in.
+     */
+    private static void hold(GameTestHelper helper, ServerSubLevel ship, Vector3dc at) {
+        if (ship.isRemoved()) {
+            return;
+        }
+        SubLevelPhysicsSystem physics = SubLevelContainer.getContainer(helper.getLevel()).physicsSystem();
+        physics.getPipeline().resetVelocity(ship);
+        physics.getPhysicsHandle(ship).teleport(at, new Quaterniond());
     }
 
     private static void close(GameTestHelper helper, Live l) {
@@ -133,6 +154,9 @@ public final class AirflowShipSceneGameTests {
             }
         };
         helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, l.ship(), l.at());
+            }
             if (!done[0] && helper.getTick() >= 1990) {
                 cleanup.run(); // about to time out: leave nothing running
             }
@@ -209,6 +233,9 @@ public final class AirflowShipSceneGameTests {
             }
         };
         helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, l.ship(), l.at());
+            }
             if (!done[0] && helper.getTick() >= 1990) {
                 cleanup.run();
             }
@@ -324,7 +351,14 @@ public final class AirflowShipSceneGameTests {
                 close(helper, l);
             }
         };
+        Vector3d secondAt = new Vector3d(second.ship().logicalPose().position());
         helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, l.ship(), l.at());
+                if (!done[1]) {
+                    hold(helper, second.ship(), secondAt);
+                }
+            }
             if (!done[0] && helper.getTick() >= 2390) {
                 cleanup.run();
             }
@@ -396,9 +430,7 @@ public final class AirflowShipSceneGameTests {
         double startZ = state == State.TURNING ? state.speed * Math.sin(Math.toRadians(4.5)) : 0;
         Live l = open(helper, kind, startX, startZ);
         int[][] roof = {null};
-        if (state == State.HANGAR) {
-            roof[0] = hangar(helper, l.ship());
-        }
+        JsonObject placed = new JsonObject();
         Runnable clearRoof = () -> {
             if (roof[0] != null) {
                 int[] b = roof[0];
@@ -412,6 +444,12 @@ public final class AirflowShipSceneGameTests {
         };
         whenRunning(helper, l, r -> {
             try {
+                // The hangar roof once the ship is built: in its build tick its world bounds are still empty, and a
+                // roof placed over them stood over the world origin, not the ship (M9b follow-up)
+                if (state == State.HANGAR) {
+                    placed.add("shipBoundsWhenRoofed", bounds(l.ship()));
+                    roof[0] = hangar(helper, l.ship());
+                }
                 // The background stays the one the region was built at (the game test server's clock runs fast, and a
                 // background moving under the run would read as rooms below it); the wind is the ship's own
                 double[] a = l.ships().airNow(r);
@@ -453,6 +491,31 @@ public final class AirflowShipSceneGameTests {
                 JsonObject air = new JsonObject();
                 air.addProperty("backgroundC", round(t));
                 air.addProperty("shipMovedY", round(l.ship().boundingBox().minY() - y0));
+                // Diagnostics (M9b follow-up): what shipAir itself reads now, before the cap; where the ship and the
+                // hangar roof are; the ship's yaw
+                var raw = dev.brights0ng.meteodyne.heat.world.HeatShips.get().shipAir(helper.getLevel(), l.ship(),
+                        List.of(), AirflowShipRegions.NEAR);
+                air.addProperty("rawWindX", round(raw.windX()));
+                air.addProperty("rawWindZ", round(raw.windZ()));
+                air.addProperty("roofed", raw.roofed());
+                air.add("shipWorldBounds", bounds(l.ship()));
+                org.joml.Vector3d euler = l.ship().logicalPose().orientation().getEulerAnglesYXZ(new org.joml.Vector3d());
+                air.addProperty("yawDeg", round(Math.toDegrees(euler.y)));
+                air.addProperty("pitchDeg", round(Math.toDegrees(euler.x)));
+                air.addProperty("rollDeg", round(Math.toDegrees(euler.z)));
+                WindColumn wind = WindSources.override();
+                air.addProperty("overrideX", round(wind.surfaceX()));
+                air.addProperty("overrideZ", round(wind.surfaceZ()));
+                if (roof[0] != null) {
+                    JsonArray extent = new JsonArray();
+                    for (int v : roof[0]) {
+                        extent.add(v);
+                    }
+                    placed.add("roofX0Z0X1Z1Y", extent);
+                }
+                if (placed.size() > 0) {
+                    json.add("hangar", placed);
+                }
                 air.addProperty("windX", round(a[1]));
                 air.addProperty("windZ", round(a[2]));
                 json.add("shipAirAtEnd", air);
@@ -480,6 +543,16 @@ public final class AirflowShipSceneGameTests {
                 clearRoof.run();
             }
         });
+    }
+
+    /** The ship's world bounds: min x, y, z, max x, y, z. */
+    private static JsonArray bounds(ServerSubLevel ship) {
+        BoundingBox3dc b = ship.boundingBox();
+        JsonArray out = new JsonArray();
+        for (double v : new double[] {b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()}) {
+            out.add(round(v));
+        }
+        return out;
     }
 
     /** A world roof over the whole ship (a hangar), 3 blocks above its top, as M9a builds it. */
