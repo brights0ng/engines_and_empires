@@ -458,6 +458,23 @@ public final class AirflowShipSceneGameTests {
                     + ", " + out.roomC());
             Meteodyne.LOGGER.info("M9c readers s1: outside {} (Temperature.at at the ship's world centre)",
                     fmt(outside));
+
+            // The debug view sends the ship's frame in its plot, for the client to draw through the ship's pose
+            int[] box = r.box();
+            int cells = 0;
+            boolean found = false;
+            for (dev.brights0ng.meteodyne.airflow.AirflowView.Payload v : l.session().view()) {
+                if (v.id() == -r.id()) {
+                    found = true;
+                    helper.assertTrue(v.ox() == box[0] && v.oy() == box[1] && v.oz() == box[2] && v.sx() == box[3],
+                            "s1: the view sends the region's own box in the plot");
+                    helper.assertTrue((v.state() & ~dev.brights0ng.meteodyne.airflow.AirflowView.EMPTY)
+                            == dev.brights0ng.meteodyne.airflow.AirflowView.RUNNING, "s1: drawn as running");
+                    cells += v.count();
+                }
+            }
+            helper.assertTrue(found && cells > 0, "s1: the view sends the ship's warm air: " + cells + " cells");
+            Meteodyne.LOGGER.info("M9c view s1: {} cells sent", cells);
         });
     }
 

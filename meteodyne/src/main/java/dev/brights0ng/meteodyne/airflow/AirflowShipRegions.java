@@ -148,6 +148,11 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             return airT;
         }
 
+        /** Whether a player (or a game test) near its ship keeps it running; else it is in its grace. */
+        public boolean near() {
+            return near;
+        }
+
         /** How many bodies it was last sent (M9c). */
         public int bodiesSent() {
             return bodiesSent;

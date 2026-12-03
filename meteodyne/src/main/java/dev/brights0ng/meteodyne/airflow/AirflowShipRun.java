@@ -42,6 +42,11 @@ public final class AirflowShipRun {
             regions.removeStandIn(name);
         }
 
+        /** What the airflow debug view would send now: every tile's and ship region's parts. */
+        public List<AirflowView.Payload> view() {
+            return AirflowView.build(regions);
+        }
+
         /** Stops the manager and the air thread; the engine back to LEGACY. */
         public void stop() {
             if (stopped) {
