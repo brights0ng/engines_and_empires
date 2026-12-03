@@ -1,5 +1,5 @@
 // Written by Claude (M9b). Edited by Claude: bodies, and stand-ins for the live region (M9c); saves; a big ship's
-// regions stepped together, their borders read from each other (M9d); world tiles anchored for a test (M9e).
+// regions stepped together, their borders read from each other (M9d); world tiles anchored for a test, and recorded (M9e).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.List;
@@ -48,6 +48,16 @@ public final class AirflowShipRun {
         /** Anchors the world's tiles at world point {@code p} (M9e; null: none again, as {@link #start} leaves it). */
         public void anchorAt(net.minecraft.world.phys.Vec3 p) {
             regions.anchors(l -> p == null ? List.of() : List.of(p));
+        }
+
+        /** Starts recording into {@code dir} (M9e: the ships' regions go into its background dump too). */
+        public void record(java.nio.file.Path dir) {
+            regions.record(dir);
+        }
+
+        /** Stops the recording, writing it out (M9e). */
+        public void stopRecording() {
+            regions.stopRecording();
         }
 
         /** Whether a body with its feet at world point {@code feet} heats and anchors the world's tiles (M9c). */

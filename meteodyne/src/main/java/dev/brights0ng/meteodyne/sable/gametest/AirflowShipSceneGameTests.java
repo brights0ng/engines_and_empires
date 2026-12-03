@@ -7,9 +7,11 @@
 // Edited by Claude: S4 cut into tiles, its border against the uncut hull, and merged under LINKED (M9d).
 // Edited by Claude: Bright's must-work scenarios: a cabin warm in flight, a hold cool for food, a hangar's shelter, a
 // house assembled into a ship opening fresh (M9e).
+// Edited by Claude: the ship recordings for the lever replays, behind -Pmeteodyne.shipRecord (M9e).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -1223,6 +1225,112 @@ public final class AirflowShipSceneGameTests {
             }
         }
         return out;
+    }
+
+    /** M9e: game time each recording runs, ticks (10 minutes, as the report states). */
+    private static final int RECORD_TICKS = 12_000;
+
+    /**
+     * The ship recordings for e2's lever replays (M9e, report-only), with {@code -Pmeteodyne.shipRecord}; none without
+     * it. S1–S4, each moored and at cruise (12 m/s, capped to 8), as the server runs them (S4 under the default
+     * merging, one region), with a stand-in aboard in the first room.
+     */
+    @GameTestGenerator
+    public static List<TestFunction> recordings() {
+        List<TestFunction> out = new ArrayList<>();
+        if (System.getProperty("meteodyne.shipRecord") == null) {
+            return out;
+        }
+        for (Kind kind : List.of(Kind.S1_CABIN, Kind.S2_ENGINE, Kind.S3_HOLD, Kind.S4_LARGE)) {
+            for (State state : List.of(State.MOORED, State.CRUISE12)) {
+                String name = (kind.id + "_" + state.id).replace('-', '_');
+                out.add(new TestFunction("airflow_ship_record_" + name, "airflowshipscenegametests.record_" + name,
+                        TEMPLATE, RECORD_TICKS + 4000, 0, true, h -> record(h, kind, state)));
+            }
+        }
+        return out;
+    }
+
+    /** One scene in one state recorded for {@link #RECORD_TICKS} once its region runs with the stand-in sent (M9e). */
+    private static void record(GameTestHelper helper, Kind kind, State state) {
+        Live l = open(helper, kind, state.speed, 0);
+        boolean big = kind == Kind.S4_LARGE;
+        if (big) {
+            forceS4(helper, l.ship(), true);
+        }
+        ServerLevel level = helper.getLevel();
+        Box room = l.scene().rooms().get(0).inside();
+        BlockPos middle = at(l, (room.x0() + room.x1()) / 2, room.y0(), (room.z0() + room.z1()) / 2);
+        Vec3 feet = InstrumentReadings.worldPoint(level, Vec3.atCenterOf(middle)).add(0, -0.5, 0);
+        String standIn = "m9e-" + kind.id;
+        l.session().standIn(standIn, feet);
+        Path dir;
+        try {
+            dir = Path.of(System.getProperty("meteodyne.shipRecordOutput", "build/m9e"))
+                    .resolve((kind.id + "-" + state.id));
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        boolean[] done = {false};
+        long[] from = {-1};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                l.session().stopRecording();
+                l.session().removeStandIn(standIn);
+                if (big) {
+                    forceS4(helper, l.ship(), false);
+                }
+                close(helper, l);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, l.ship(), l.at());
+            }
+            if (!done[0] && helper.getTick() >= RECORD_TICKS + 3990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    List<AirflowShipRegions.Region> rs = l.ships().regionsOf(l.ship());
+                    helper.assertTrue(rs.size() == 1 && running(rs.get(0)) && rs.get(0).bodiesSent() == 1,
+                            "waiting for the ship's one region to run with the stand-in sent: " + rs.size());
+                })
+                .thenExecute(() -> {
+                    l.session().record(dir);
+                    from[0] = helper.getTick();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(helper.getTick() >= from[0] + RECORD_TICKS,
+                        "recording " + kind.id + " " + state.id))
+                .thenExecute(() -> {
+                    try {
+                        AirflowShipRegions.Region r = l.region();
+                        helper.assertTrue(r.slot().failures() == 0, "the live region never failed: " + r.slot().failure());
+                        l.session().stopRecording();
+                        Path file = dir.resolve(dev.brights0ng.meteodyne.airflow.AirflowRecorder.BACKGROUND_FILE);
+                        var dump = dev.brights0ng.meteodyne.airflow.AirflowBackgroundLog.read(file);
+                        long bodies = dump.entries().stream().filter(e -> e.id() < 0
+                                && e instanceof dev.brights0ng.meteodyne.airflow.AirflowBackgroundLog.Bodies).count();
+                        var build = dump.entries().stream().filter(e -> e.id() < 0
+                                && e instanceof dev.brights0ng.meteodyne.airflow.AirflowBackgroundLog.Region).findFirst()
+                                .map(e -> (dev.brights0ng.meteodyne.airflow.AirflowBackgroundLog.Region) e).orElse(null);
+                        helper.assertTrue(build != null && build.outside() != null,
+                                "the ship's region is in the dump with its OUTSIDE mask");
+                        Meteodyne.LOGGER.info("M9e record {} {}: region {} ({}x{}x{}), wind sent {} m/s, {} records,"
+                                        + " {} bodies sends, near {} gate {}: {}", kind.id, state.id, build.id(),
+                                build.nx(), build.ny(), build.nz(), fmt(Math.hypot(build.weather().windX(),
+                                        build.weather().windZ())), dump.entries().size(), bodies,
+                                fmt(build.nearRadius()), fmt(build.farGate()), file);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
     }
 
     private static Path output() throws IOException {

@@ -17,6 +17,7 @@
 // Edited by Claude: the stand-ins go to the ships' regions as bodies; a body aboard a ship neither heats nor anchors the
 // world's tiles (M9c).
 // Edited by Claude: the ships' saves are written into their plot chunks (M9d).
+// Edited by Claude: the ships' regions go into the background dump too (M9e).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -599,6 +600,9 @@ public final class AirflowRegions implements AirflowSections.Listener {
                 }
             }
         }
+        if (ships != null) {
+            ships.snapshot(recorder); // M9e: the ships' regions, under negative ids
+        }
         return recorder;
     }
 
@@ -736,7 +740,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
         sections = AirflowSections.open(level);
         sections.addListener(this);
         ships = new AirflowShipRegions(level, runtime, sections, // M9c: the stand-ins aboard are bodies too
-                () -> standIns.values().stream().map(StandIn::pos).toList());
+                () -> standIns.values().stream().map(StandIn::pos).toList(), () -> recorder); // M9e: and recorded
         sections.addListener(ships);
         runtime.start();
     }
