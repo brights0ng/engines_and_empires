@@ -1,7 +1,8 @@
 // Written by Claude (GreedyFluids M7d d3); edited by Claude (M7c: the background is Temperature.at; M7e: the offset
 // the readers use; M8b5a: a running tile's air is read as it is, the offset taken from the readers' own air).
 // Edited by Claude: only a running tile's frame is live; a failed one's last frame may be what ran away (2026-11-21).
-// Edited by Claude: a ship's region read at plot points, its offset from the ship's outside air (M9c).
+// Edited by Claude: a ship's region read at plot points, its offset from the ship's outside air (M9c); its saves where
+// it doesn't run (M9d).
 package dev.brights0ng.meteodyne.airflow;
 
 import dev.brights0ng.meteodyne.climate.Temperature;
@@ -40,8 +41,10 @@ import net.minecraft.world.phys.Vec3;
  *       ({@link AirflowShipRegions.Region#outsideT}, {@code Temperature.at} at the ship's world centre), so a reader that
  *       adds it to its own outside air gets the frame's air up to the difference between its outside air and the
  *       ship's (the readers take theirs from the point's own block carried to the world, see below);</li>
- *   <li>an OUTSIDE cell (the deck air and around the hull), a block with only OUTSIDE or solid beside it, a region not
- *       running and a plot point with no region: BACKGROUND (offset 0). Nothing of a ship is SAVED until part d.</li>
+ *   <li>in a running region, an OUTSIDE cell (the deck air and around the hull) and a block with only OUTSIDE or solid
+ *       beside it: BACKGROUND (offset 0);</li>
+ *   <li>where no region of the ship runs, the world's rule (M9d): SAVED from its plot chunk ({@link AirflowShipRegions}
+ *       saves there), else BACKGROUND.</li>
  * </ul>
  * How each reader reaches it and adds the offset:
  * <ul>
@@ -91,10 +94,13 @@ public final class AirflowTemperatures {
     static Reading at(AirflowRegions regions, double x, double y, double z) {
         AirflowShipRegions.Region ship = ship(regions, x, y, z);
         if (ship != null || inPlot(regions, x, y, z)) {
-            Offset o = ship == null ? Offset.NONE : shipOffset(ship, x, y, z);
+            Offset o = ship == null ? null : shipOffset(ship, x, y, z);
+            if (o == null) {
+                o = stored(regions, x, y, z); // M9d: no region of the ship runs
+            }
             double outside = ship == null ? Double.NaN : ship.outsideT();
             if (Double.isNaN(outside)) {
-                outside = Temperature.at(regions.level(), new BlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z)));
+                outside = plotOutside(regions, x, y, z);
             }
             return new Reading(outside + o.celsius(), o.source(), o.tick());
         }
@@ -110,11 +116,12 @@ public final class AirflowTemperatures {
 
     static Offset offset(AirflowRegions regions, double x, double y, double z) {
         AirflowShipRegions.Region ship = ship(regions, x, y, z);
-        if (ship != null) {
-            return shipOffset(ship, x, y, z);
+        Offset o = ship == null ? null : shipOffset(ship, x, y, z);
+        if (o != null) {
+            return o;
         }
-        if (inPlot(regions, x, y, z)) {
-            return Offset.NONE; // a ship with no region running: nothing saved of it (part d)
+        if (ship != null || inPlot(regions, x, y, z)) {
+            return stored(regions, x, y, z); // M9d: no region of the ship runs: its plot chunk's save, else none
         }
         long[] tick = {-1};
         double live = live(regions, x, y, z, tick);
@@ -168,14 +175,21 @@ public final class AirflowTemperatures {
         return ships == null ? null : ships.regionAt(x, y, z);
     }
 
+    /** The outside air for a plot point no running region holds: {@code Temperature.at} where its block is now. */
+    private static double plotOutside(AirflowRegions regions, double x, double y, double z) {
+        BlockPos p = new BlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z));
+        net.minecraft.world.phys.Vec3 w = Ships.get().worldCentre(regions.level(), p);
+        return Temperature.at(regions.level(), w == null ? p : BlockPos.containing(w));
+    }
+
     private static boolean inPlot(AirflowRegions regions, double x, double y, double z) {
         return Ships.get().inPlot(regions.level(), new BlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z)));
     }
 
     /**
      * A ship region's offset at plot point (x, y, z): its running frame's air less the ship's outside air; none in an
-     * OUTSIDE cell (the background is the air there), where no simulated air is beside a solid block, or while it
-     * isn't running. Read through the spec the running slot was built from, so a box moved for a rebuild that hasn't
+     * OUTSIDE cell (the background is the air there) or where no simulated air is beside a solid block; null while it
+     * isn't running (its saves are read instead, M9d). Read through the spec the running slot was built from, so a box moved for a rebuild that hasn't
      * landed yet doesn't misplace it.
      */
     private static Offset shipOffset(AirflowShipRegions.Region r, double x, double y, double z) {
@@ -184,7 +198,7 @@ public final class AirflowTemperatures {
         double outside = r.outsideT();
         AirflowRuntime.Frame f = slot == null || slot.status() != AirflowRuntime.Status.RUNNING ? null : slot.frame();
         if (f == null || f.frame() == null || spec == null || Double.isNaN(outside)) {
-            return Offset.NONE;
+            return null;
         }
         int cx = Mth.floor(x) - spec.x0(), cy = Mth.floor(y) - spec.y0(), cz = Mth.floor(z) - spec.z0();
         if (cx < 0 || cy < 0 || cz < 0 || cx >= spec.nx() || cy >= spec.ny() || cz >= spec.nz()) {

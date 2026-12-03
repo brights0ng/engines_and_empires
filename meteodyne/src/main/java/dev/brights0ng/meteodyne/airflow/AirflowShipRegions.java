@@ -1,5 +1,6 @@
 // Written by Claude (M9b). Edited by Claude: the readers' outside air and the region at a plot point; bodies aboard,
-// the near and far tiers (M9c).
+// the near and far tiers (M9c). Edited by Claude: saved into its plot chunks and built from them; cleared when its ship
+// is removed (M9d).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -41,7 +42,13 @@ import net.minecraft.world.phys.Vec3;
  *       sent again every {@link AirflowRegions#WEATHER_TICKS} ticks when either moved a step.</li>
  *   <li><b>Life:</b> a region runs while a player is within {@link #NEAR} blocks of its ship's bounds (the nearest one
  *       owns its slot, so that player's slice pays), and retires {@link AirflowRegions#GRACE_TICKS} after the last one
- *       left; at once when its ship is removed. Nothing is saved (part d): a ship reopened starts fresh.</li>
+ *       left; at once when its ship is removed or unloaded.</li>
+ *   <li><b>Saves (M9d, decision 4):</b> as a world tile's: every {@link AirflowRegions#SAVE_TICKS}, when it retires and
+ *       when the server stops, written into its plot chunks ({@link AirflowChunkData}, with the chunks); a region is
+ *       built from what they hold, decayed toward the background, which is the outside air where the ship is when it
+ *       opens. A ship removed for good (disassembled, landed: decision 5) has its plot chunks' saves cleared and its
+ *       last save dropped, so one assembled again starts fresh. A ship unloaded keeps its last periodic save (its plot
+ *       chunks are gone before a retirement's save comes back from the air thread).</li>
  *   <li><b>Edits:</b> block edits and sources in the box go to the region at the end of the tick. One that changes the
  *       bounds or the OUTSIDE set rebuilds it from its own save instead: its heat kept, its air's motion from still.</li>
  *   <li><b>Bodies (M9c):</b> every {@link AirflowRegions#WEATHER_TICKS} ticks, the players and stand-ins aboard (their
@@ -163,6 +170,11 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             return spec;
         }
 
+        /** Whether it was last built from a save (its plot chunks', or its own for a rebuild; M9d). */
+        public boolean restored() {
+            return spec != null && spec.saved() != null;
+        }
+
         /** Rebuilds from an edit to its bounds or OUTSIDE set so far. */
         public int rebuilds() {
             return rebuilds;
@@ -196,10 +208,12 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     private final Map<Object, Region> byShip = new IdentityHashMap<>();
     /** Every slot made here, until the runtime and its save queue let it go: their saves are not the world's. */
     private final Set<AirflowRuntime.Slot> slots = Collections.newSetFromMap(new WeakHashMap<>());
+    /** The slots of ships removed for good: their last save is dropped, not written (M9d). */
+    private final Set<AirflowRuntime.Slot> dropped = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<Object> skipped = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<Object> keptForTests = Collections.newSetFromMap(new IdentityHashMap<>());
     private int nextId = 1;
-    private long opened, retired, rebuilt, removedRetired, graceRetired;
+    private long opened, retired, rebuilt, removedRetired, graceRetired, cleared;
 
     AirflowShipRegions(ServerLevel level, AirflowRuntime runtime, AirflowSections sections,
                        Supplier<List<Vec3>> standIns) {
@@ -207,7 +221,11 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         this.runtime = runtime;
         this.sections = sections;
         this.standIns = standIns;
+        HeatShips.get().watchRemovals(level, this::removed); // M9d
     }
+
+    /** What becomes of a save the air thread packed (M9d). */
+    enum SaveFate { NOT_SHIP, WRITE, DROP }
 
     /** The section keys of a box, in {@link AirflowRegionModel.Spec#sections} order. */
     static long[] sectionKeys(int[] box) {
@@ -250,9 +268,12 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         return null;
     }
 
-    /** Regions opened, retired (of them: ships removed, graces run out) and rebuilt by edits so far. */
+    /**
+     * Regions opened, retired (of them: ships removed or unloaded, graces run out), rebuilt by edits, and plot chunks
+     * whose saves were cleared (M9d) so far.
+     */
     public long[] counts() {
-        return new long[] {opened, retired, removedRetired, graceRetired, rebuilt};
+        return new long[] {opened, retired, removedRetired, graceRetired, rebuilt, cleared};
     }
 
     /** Game tests: keeps a ship's region running as a player beside it would (false: lets it go into its grace). */
@@ -274,18 +295,29 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         }
     }
 
-    /** Retires every region (the server is stopping): nothing is saved (part d). */
+    /**
+     * Retires every region (the manager is stopping; the air thread has packed their saves, which the manager has
+     * written).
+     */
     void stop() {
+        HeatShips.get().watchRemovals(level, null);
         for (Region r : List.copyOf(regions)) {
             retire(r);
         }
         keptForTests.clear();
     }
 
-    /** Takes a save the air thread packed, if it is a ship's (the world's manager writes the rest into chunks). */
-    boolean takeSave(AirflowRuntime.Save s) {
+    /**
+     * Takes a save the air thread packed (M9d): a ship's is handed to a rebuild waiting for it and written into its
+     * plot chunks like a tile's ({@link SaveFate#WRITE}), unless its ship was removed for good ({@link SaveFate#DROP});
+     * not a ship's, {@link SaveFate#NOT_SHIP}.
+     */
+    SaveFate takeSave(AirflowRuntime.Save s) {
         if (!slots.contains(s.slot())) {
-            return false;
+            return SaveFate.NOT_SHIP;
+        }
+        if (dropped.contains(s.slot())) {
+            return SaveFate.DROP;
         }
         for (Region r : regions) {
             if (r.awaitSave && r.slot == s.slot()) {
@@ -293,7 +325,29 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
                 r.awaitSave = false;
             }
         }
-        return true;
+        return SaveFate.WRITE;
+    }
+
+    /**
+     * A ship removed for good (M9d, decision 5): its region retired, its last save dropped, and its plot chunks' saves
+     * cleared, so a ship assembled again in that plot starts fresh. Server thread, before Sable removes it.
+     */
+    private void removed(Object ship) {
+        Region r = byShip.get(ship);
+        if (r != null) {
+            if (r.slot != null) {
+                dropped.add(r.slot);
+            }
+            retire(r);
+            removedRetired++;
+        }
+        for (net.minecraft.world.level.chunk.LevelChunk chunk : HeatShips.get().plotChunks(ship)) {
+            if (chunk.hasData(AirflowContent.CHUNK_DATA)) {
+                chunk.removeData(AirflowContent.CHUNK_DATA);
+                chunk.setUnsaved(true);
+                cleared++;
+            }
+        }
     }
 
     /** Matches ships to the players near them, opens and closes regions, and notes ships whose bounds moved. */
@@ -483,6 +537,9 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
                     pollDriven(r);
                     bodies(r);
                 }
+                if (now > r.built && (now - r.built) % AirflowRegions.SAVE_TICKS == 0) {
+                    r.slot.requestSave(); // M9d: as a tile's
+                }
             }
             default -> {
             }
@@ -640,7 +697,8 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         r.geometryChanged = false;
         r.outside = mask;
         long now = level.getGameTime();
-        AirflowSaved.Section[] over = saved == null ? null : AirflowShipCells.savedOver(saved, r.box());
+        // A rebuild's own save, laid over the box; else what its plot chunks hold (M9d)
+        AirflowSaved.Section[] over = saved != null ? AirflowShipCells.savedOver(saved, r.box()) : chunkSaves(r);
         // The tiers (M9c): the bodies aboard are the readers
         AirflowRegionModel.Spec spec = new AirflowRegionModel.Spec(r.x0, r.y0, r.z0, r.nx, r.ny, r.nz, codes, table,
                 a[0], a[1], a[2], cells.stream().mapToInt(Integer::intValue).toArray(),
@@ -651,6 +709,22 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         r.spec = spec;
         r.hadBodies = true; // a new build has none: the next send says so even if it is empty
         return () -> AirflowRegionModel.build(spec);
+    }
+
+    /** What the region's plot chunks hold for its sections, in its sections' order; null if nothing (M9d). */
+    private AirflowSaved.Section[] chunkSaves(Region r) {
+        AirflowSaved.Section[] out = new AirflowSaved.Section[r.sections.length];
+        boolean any = false;
+        for (int i = 0; i < out.length; i++) {
+            long s = r.sections[i];
+            net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.x(s),
+                    SectionPos.z(s));
+            if (chunk != null && chunk.hasData(AirflowContent.CHUNK_DATA)) {
+                out[i] = chunk.getData(AirflowContent.CHUNK_DATA).section(SectionPos.y(s));
+                any |= out[i] != null;
+            }
+        }
+        return any ? out : null;
     }
 
     private static int cell(Region r, BlockPos p) {

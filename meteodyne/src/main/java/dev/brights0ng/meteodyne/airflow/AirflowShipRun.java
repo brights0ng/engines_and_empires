@@ -1,4 +1,4 @@
-// Written by Claude (M9b). Edited by Claude: bodies, and stand-ins for the live region (M9c).
+// Written by Claude (M9b). Edited by Claude: bodies, and stand-ins for the live region (M9c); saves (M9d).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.List;
@@ -76,6 +76,23 @@ public final class AirflowShipRun {
         regions.start();
         AirflowRegions.useForTests(regions);
         return new Session(regions, opened);
+    }
+
+    /**
+     * The saved offset of a plot block's air in its chunk, decayed to now, C (M9d), or NaN when its chunk holds none:
+     * what a ship region saved there.
+     */
+    public static double saved(ServerLevel level, BlockPos p) {
+        net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkSource().getChunkNow(p.getX() >> 4,
+                p.getZ() >> 4);
+        if (chunk == null || !chunk.hasData(AirflowContent.CHUNK_DATA)) {
+            return Double.NaN;
+        }
+        AirflowSaved.Section s = chunk.getData(AirflowContent.CHUNK_DATA).section(p.getY() >> 4);
+        if (s == null) {
+            return Double.NaN;
+        }
+        return s.offset(((p.getY() & 15) * 16 + (p.getZ() & 15)) * 16 + (p.getX() & 15), false, level.getGameTime());
     }
 
     private final AirflowRegionModel model;

@@ -3,6 +3,7 @@
 // Edited by Claude: test ships held level and still; the hangar roof built once the ship has bounds; diagnostics in the
 // report (M9b follow-up).
 // Edited by Claude: the readers aboard read the ship's region (M9c).
+// Edited by Claude: a ship's air saved in its plot chunks: reloaded, flown away and back, reassembled (M9d).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -37,7 +38,11 @@ import dev.brights0ng.paradynelib.gametest.GameTestStructures;
 import dev.brights0ng.paradynelib.wind.WindColumn;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelData;
+import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -554,6 +559,220 @@ public final class AirflowShipSceneGameTests {
             double a = frame(level, Vec3.atCenterOf(at(l, -3, 2, 0)));
             helper.assertTrue(food < a, "s3: the hold is cooler than room A: " + food + " vs " + a);
         });
+    }
+
+    // ---- saves (M9d) ----
+
+    /** Room A's middle in S1. */
+    private static final BlockPos ROOM_A = new BlockPos(-3, 2, 0);
+    /** How warm room A must be before it is saved, C over the outside air. */
+    private static final double SAVED_WARM = 5;
+
+    /** Room A's live offset over the ship's outside air, C, or NaN. */
+    private static double liveA(ServerLevel level, ServerSubLevel ship, AirflowShipRegions.Region r) {
+        return r == null ? Double.NaN : frame(level, Vec3.atCenterOf(ShipScenes.plot(ship, -3, 2, 0))) - r.outsideT();
+    }
+
+    /** Holds the ships in {@code ships[0]} at {@code at} every tick until {@code done[0]}; cleans up near the timeout. */
+    private static void holding(GameTestHelper helper, ServerSubLevel[] ships, Vector3d at, boolean[] done,
+                                Runnable cleanup, int timeout) {
+        helper.onEachTick(() -> {
+            if (!done[0] && ships[0] != null) {
+                hold(helper, ships[0], at);
+            }
+            if (!done[0] && helper.getTick() >= timeout - 10) {
+                cleanup.run();
+            }
+        });
+    }
+
+    /**
+     * S1's warm cabin survives an unload and reload of its ship (Sable's own serializer: its plot and chunks to a tag
+     * and back, as a save and a later load do; a whole server restart can't run inside a game test): the save is in
+     * the reloaded plot chunk, and the new region is built from it, room A still warm.
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_save_reload",
+            timeoutTicks = 2000)
+    public static void s1WarmCabinSurvivesAnUnloadAndReload(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        ServerSubLevel[] ship = {l.ship()};
+        BlockPos a = at(l, ROOM_A.getX(), ROOM_A.getY(), ROOM_A.getZ());
+        double[] before = new double[3];
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                l.ships().keepForTests(ship[0], false);
+                if (!ship[0].isRemoved()) {
+                    ShipScenes.remove(helper, ship[0]);
+                }
+                l.session().stop();
+                WindSources.setOverride(l.windBefore());
+            }
+        };
+        holding(helper, ship, l.at(), done, cleanup, 2000);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.ships().regionOf(ship[0]);
+                    helper.assertTrue(running(r), "waiting for S1's region");
+                    helper.assertTrue(liveA(level, ship[0], r) > SAVED_WARM, "waiting for room A to warm");
+                })
+                .thenExecute(() -> l.ships().regionOf(ship[0]).slot().requestSave())
+                .thenWaitUntil(() -> helper.assertTrue(!Double.isNaN(AirflowShipRun.saved(level, a)),
+                        "waiting for the save to be written into the plot chunk"))
+                .thenExecute(() -> {
+                    before[0] = liveA(level, ship[0], l.ships().regionOf(ship[0]));
+                    before[1] = AirflowShipRun.saved(level, a);
+                    // Unloaded (not removed: its saves stay), then loaded again from what Sable wrote
+                    ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+                    SubLevelData data = SubLevelSerializer.toData(ship[0], List.of());
+                    l.ships().keepForTests(ship[0], false);
+                    container.removeSubLevel(ship[0], SubLevelRemovalReason.UNLOADED);
+                    ServerSubLevel back = SubLevelSerializer.fullyLoad(level,
+                            SubLevelSerializer.fromData(data.fullTag()));
+                    helper.assertTrue(back != null, "s1: the ship loads again");
+                    ship[0] = back;
+                    l.ships().keepForTests(back, true);
+                    before[2] = AirflowShipRun.saved(level, a);
+                    helper.assertTrue(!Double.isNaN(before[2]), "s1: the reloaded plot chunk holds the save");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(running(l.ships().regionOf(ship[0])),
+                        "waiting for the reloaded ship's region"))
+                .thenExecute(() -> {
+                    AirflowShipRegions.Region r = l.ships().regionOf(ship[0]);
+                    double after = liveA(level, ship[0], r);
+                    Meteodyne.LOGGER.info("M9d reload s1: room A live {} saved {} | reloaded chunk {} | reopened live"
+                            + " {} restored {}", fmt(before[0]), fmt(before[1]), fmt(before[2]), fmt(after),
+                            r.restored());
+                    helper.assertTrue(r.restored(), "s1: the reopened region is built from its save");
+                    helper.assertTrue(after > 0.5 * before[1], "s1: room A is still warm: " + after + " (saved "
+                            + before[1] + ")");
+                    cleanup.run();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * S1 flies away and back: with nobody near its region retires after its grace and saves; the ship moves into
+     * colder air (higher, and midwinter); reopened, room A's offset is its saved one decayed at the tiles' tau, over
+     * the new outside air.
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_save_flight",
+            timeoutTicks = 2400)
+    public static void s1CabinFliesAwayAndBackStillWarm(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        dev.brights0ng.meteodyne.climate.SeasonSource.setOverride(0.375); // midsummer
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        ServerSubLevel[] ship = {l.ship()};
+        BlockPos a = at(l, ROOM_A.getX(), ROOM_A.getY(), ROOM_A.getZ());
+        double[] v = new double[6];
+        long[] t = new long[2];
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                dev.brights0ng.meteodyne.climate.SeasonSource.clearOverride();
+                close(helper, l);
+            }
+        };
+        holding(helper, ship, l.at(), done, cleanup, 2400);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    helper.assertTrue(running(r), "waiting for S1's region");
+                    helper.assertTrue(liveA(level, ship[0], r) > SAVED_WARM, "waiting for room A to warm");
+                })
+                .thenExecute(() -> {
+                    v[0] = l.region().outsideT();
+                    l.ships().keepForTests(ship[0], false); // nobody near: its grace starts
+                })
+                .thenWaitUntil(() -> helper.assertTrue(l.region() == null
+                        && !Double.isNaN(AirflowShipRun.saved(level, a)), "waiting for it to retire and save"))
+                .thenExecute(() -> {
+                    v[1] = AirflowShipRun.saved(level, a);
+                    t[0] = level.getGameTime();
+                    // Away: higher, and into midwinter
+                    l.at().add(0, 64, 0);
+                    dev.brights0ng.meteodyne.climate.SeasonSource.setOverride(0.875);
+                })
+                .thenIdle(100)
+                .thenExecute(() -> l.ships().keepForTests(ship[0], true)) // back: someone near again
+                .thenWaitUntil(() -> helper.assertTrue(running(l.region()), "waiting for it to reopen"))
+                .thenExecute(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    t[1] = level.getGameTime();
+                    v[2] = r.outsideT();
+                    v[3] = liveA(level, ship[0], r);
+                    double expected = v[1] * Math.exp(-(t[1] - t[0]) / dev.brights0ng.meteodyne.airflow.AirflowSaved.TAU_TICKS);
+                    Meteodyne.LOGGER.info("M9d flight s1: outside {} -> {} | room A saved {} at retiring, {} ticks"
+                                    + " later expected {} (tau {} ticks), reopened {} restored {}", fmt(v[0]),
+                            fmt(v[2]), fmt(v[1]), t[1] - t[0], fmt(expected),
+                            dev.brights0ng.meteodyne.airflow.AirflowSaved.TAU_TICKS, fmt(v[3]), r.restored());
+                    helper.assertTrue(r.restored(), "s1: reopened from its save");
+                    helper.assertTrue(v[2] < v[0] - 2, "s1: the outside air is colder where it went: " + v[2] + " vs "
+                            + v[0]);
+                    helper.assertTrue(Math.abs(v[3] - expected) < 0.15 * expected,
+                            "s1: room A's offset is its saved one decayed at tau: " + v[3] + " vs " + expected);
+                    cleanup.run();
+                })
+                .thenSucceed();
+    }
+
+    /** A ship removed and assembled again in the same plot opens fresh: the removal cleared its plot chunks' saves. */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_save_reassembly",
+            timeoutTicks = 2000)
+    public static void s1ReassembledOpensFresh(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        ServerSubLevel[] ship = {l.ship()};
+        BlockPos a = at(l, ROOM_A.getX(), ROOM_A.getY(), ROOM_A.getZ());
+        long[] plot = {0, 0};
+        long[] cleared = {0};
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                l.ships().keepForTests(ship[0], false);
+                if (!ship[0].isRemoved()) {
+                    ShipScenes.remove(helper, ship[0]);
+                }
+                l.session().stop();
+                WindSources.setOverride(l.windBefore());
+            }
+        };
+        holding(helper, ship, l.at(), done, cleanup, 2000);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.ships().regionOf(ship[0]);
+                    helper.assertTrue(running(r), "waiting for S1's region");
+                    helper.assertTrue(liveA(level, ship[0], r) > SAVED_WARM, "waiting for room A to warm");
+                })
+                .thenExecute(() -> l.ships().regionOf(ship[0]).slot().requestSave())
+                .thenWaitUntil(() -> helper.assertTrue(!Double.isNaN(AirflowShipRun.saved(level, a)),
+                        "waiting for the save"))
+                .thenExecute(() -> {
+                    plot[0] = ship[0].getPlot().plotPos.toLong();
+                    cleared[0] = l.ships().counts()[5];
+                    l.ships().keepForTests(ship[0], false);
+                    ShipScenes.remove(helper, ship[0]); // disassembled: removed for good
+                    helper.assertTrue(l.ships().counts()[5] > cleared[0], "s1: the removal cleared its plot chunks'"
+                            + " saves");
+                    Scene again = ShipScenes.build(helper, Kind.S1_CABIN);
+                    ship[0] = again.ship();
+                    plot[1] = ship[0].getPlot().plotPos.toLong();
+                    l.ships().keepForTests(ship[0], true);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(running(l.ships().regionOf(ship[0])),
+                        "waiting for the reassembled ship's region"))
+                .thenExecute(() -> {
+                    AirflowShipRegions.Region r = l.ships().regionOf(ship[0]);
+                    Meteodyne.LOGGER.info("M9d reassembly s1: same plot {} | restored {} | room A {}",
+                            plot[0] == plot[1], r.restored(), fmt(liveA(level, ship[0], r)));
+                    helper.assertTrue(!r.restored(), "s1: the reassembled ship's region opens fresh");
+                    cleanup.run();
+                })
+                .thenSucceed();
     }
 
     /** A region retires after its grace with nobody near, and at once when its ship is removed. */

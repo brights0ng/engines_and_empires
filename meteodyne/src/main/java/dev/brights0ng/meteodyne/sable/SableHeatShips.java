@@ -1,4 +1,4 @@
-// Edited by Claude: ships, plotBounds (a ship's air region, M9b).
+// Edited by Claude: ships, plotBounds (a ship's air region, M9b); watchRemovals, plotChunks (its saves, M9d).
 package dev.brights0ng.meteodyne.sable;
 
 import java.util.List;
@@ -124,6 +124,53 @@ final class SableHeatShips implements HeatShips {
     public AABB worldBounds(Object handle) {
         BoundingBox3dc b = ((SubLevel) handle).boundingBox();
         return new AABB(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
+    }
+
+    /** Each container's removal callback (M9d): Sable can't take an observer back, so one per container reads this. */
+    private static final java.util.Map<SubLevelContainer, java.util.concurrent.atomic.AtomicReference<
+            java.util.function.Consumer<Object>>> REMOVALS = new java.util.WeakHashMap<>();
+
+    /** Added by Claude (M9d). */
+    @Override
+    public void watchRemovals(ServerLevel level, java.util.function.Consumer<Object> removed) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) {
+            return;
+        }
+        java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<Object>> to = REMOVALS.get(container);
+        if (to == null) {
+            if (removed == null) {
+                return;
+            }
+            java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<Object>> ref =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            container.addObserver(new dev.ryanhcode.sable.api.sublevel.SubLevelObserver() {
+                @Override
+                public void onSubLevelRemoved(SubLevel subLevel,
+                                              dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason reason) {
+                    java.util.function.Consumer<Object> c = ref.get();
+                    if (c != null && reason == dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason.REMOVED) {
+                        c.accept(subLevel);
+                    }
+                }
+            });
+            REMOVALS.put(container, ref);
+            to = ref;
+        }
+        to.set(removed);
+    }
+
+    /** Added by Claude (M9d). */
+    @Override
+    public List<net.minecraft.world.level.chunk.LevelChunk> plotChunks(Object handle) {
+        List<net.minecraft.world.level.chunk.LevelChunk> out = new java.util.ArrayList<>();
+        for (var holder : ((SubLevel) handle).getPlot().getLoadedChunks()) {
+            net.minecraft.world.level.chunk.LevelChunk c = holder.getChunk();
+            if (c != null) {
+                out.add(c);
+            }
+        }
+        return out;
     }
 
     /** Added by Claude (GreedyFluids M7b b3). */
