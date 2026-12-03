@@ -2,6 +2,7 @@
 // secondaries; M8b5b: merges and splits; M8c c0: the background dump).
 // Edited by Claude: regions.csv gains each region's demand, allowance, whether the budget limits it and its steps held
 // by the budget (GreedyFluids M8f f2).
+// Edited by Claude: regions.csv lists the ships' regions too, under negative ids (M9e).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.io.BufferedWriter;
@@ -45,6 +46,9 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
  * adds their tile-seconds over the recording and the secondaries' share of the regions' air-thread time.
  * <p><b>Budget (M8f f2).</b> {@code regions.csv} gains, after the role, each region's demand and allowance (% of a core,
  * at the air thread's last share-out), whether the budget limits it, and its steps the budget held so far.
+ * <p><b>Ships (M9e).</b> {@code regions.csv} lists the ships' regions too, under the negative of their ids (as in the
+ * background dump), role SHIP (SHIP_GRACE with no player near): the same columns, from the same slot counters. The
+ * summary's measures stay the world's tiles'.
  * <p><b>Background dump (M8c c0; Bright, 2026-11-18).</b> {@code background.gfbg} holds what each region was built from
  * and every weather, edit, source and body-heat input sent to it ({@link AirflowBackgroundLog}), so a GreedyFluids
  * bench can replay the recording's night. Regions already running when the recording starts are written as snapshots
@@ -268,6 +272,7 @@ public final class AirflowRecorder {
                     c.watts(), regionBusy, c.held(), c.editBatches(), c.editNanos() / 1e6, role, 100 * slot.demand(),
                     100 * slot.allowance(), slot.limited(), slot.forced()));
         }
+        shipRows(tick, wall); // M9e
         maxRegions = Math.max(maxRegions, regions.regions().size());
         Runtime jvm = Runtime.getRuntime();
         double heap = (jvm.totalMemory() - jvm.freeMemory()) / 1048576.0;
@@ -289,6 +294,44 @@ public final class AirflowRecorder {
         sum = 0;
         max = 0;
         flush();
+    }
+
+    /** M9e: the ships' regions' rows, under negative ids (the summary's measures stay the world's tiles'). */
+    private void shipRows(long tick, long wall) {
+        AirflowShipRegions ships = regions.ships();
+        if (ships == null) {
+            return;
+        }
+        for (AirflowShipRegions.Region r : ships.regions()) {
+            AirflowRuntime.Slot slot = r.slot();
+            int id = AirflowShipRegions.dumpId(r);
+            int[] b = r.box();
+            String role = r.near() ? "SHIP" : "SHIP_GRACE";
+            if (slot == null) {
+                write(regionRows, second + "," + id + ",," + b[0] + "," + b[1] + "," + b[2]
+                        + ",READING,,,,,,,,,,,,,,,," + "," + role + ",,,,");
+                continue;
+            }
+            AirflowRuntime.Frame f = slot.frame();
+            double age = f == null ? Double.NaN : (tick - f.tick()) * AirflowRuntime.TICK_SECONDS;
+            AirflowRuntime.Counters c = slot.counters();
+            long[] seen = slots.computeIfAbsent(slot.id(), k -> new long[7]);
+            long busyNanos = slot.busyNanos();
+            double regionBusy = 100.0 * (busyNanos - seen[2]) / wall;
+            seen[0] = slot.drops();
+            seen[1] = c.desyncs();
+            seen[2] = busyNanos;
+            seen[3] = c.held();
+            seen[4] = slot.steps();
+            seen[5] = c.editBatches();
+            seen[6] = c.editNanos();
+            write(regionRows, String.format(Locale.ROOT,
+                    "%d,%d,%d,%d,%d,%d,%s,%d,%.3f,%.3f,%d,%.2f,%d,%d,%d,%d,%d,%d,%.0f,%.2f,%d,%d,%.1f,%s,%.2f,%.2f,%s,%d",
+                    second, id, slot.id(), b[0], b[1], b[2], slot.status(), slot.boxes(), slot.stepMs(), slot.lag(),
+                    slot.queued(), age, slot.steps(), slot.drops(), slot.failures(), c.edits(), c.toggles(), c.desyncs(),
+                    c.watts(), regionBusy, c.held(), c.editBatches(), c.editNanos() / 1e6, role, 100 * slot.demand(),
+                    100 * slot.allowance(), slot.limited(), slot.forced()));
+        }
     }
 
     /** Adds a note at the current second. */

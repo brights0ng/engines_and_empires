@@ -7,7 +7,8 @@
 // Edited by Claude: S4 cut into tiles, its border against the uncut hull, and merged under LINKED (M9d).
 // Edited by Claude: Bright's must-work scenarios: a cabin warm in flight, a hold cool for food, a hangar's shelter, a
 // house assembled into a ship opening fresh (M9e).
-// Edited by Claude: the ship recordings for the lever replays, behind -Pmeteodyne.shipRecord (M9e).
+// Edited by Claude: the ship recordings for the lever replays, behind -Pmeteodyne.shipRecord; scenario 7, an engine
+// room warming the cabin through an open doorway (M9e, decision 19).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -1011,6 +1012,151 @@ public final class AirflowShipSceneGameTests {
                 .thenSucceed();
     }
 
+    /** Scenario 7's long run, s (10 minutes). */
+    private static final double DOORWAY_LONG = 600;
+    /** The least the cabin rises through the open doorway at 60 s and at 10 minutes, C (measured 22.4 and 24.7). */
+    private static final double DOORWAY_OPEN_60 = 10, DOORWAY_OPEN_600 = 15;
+    /** The open cabin's rise over the shut one's, at least, at 10 minutes (measured 24.7 against 0.03). */
+    private static final double DOORWAY_RATIO = 20;
+
+    /**
+     * Scenario 7 (decision 19, amending 8): an engine room warms the cabin beside it through an open doorway. Two ships
+     * of plank walls, the same but for the door: an engine room (3x3x4 air, a lit furnace) and a cabin (3x3x4 air)
+     * sharing a one-block wall with an oak door in it, open on one and shut on the other. Held level at cruise (12 m/s,
+     * capped to 8); the cabin's mean rise over the outside air is read at 60 s and at 10 minutes.
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_accept_doorway",
+            timeoutTicks = 4000)
+    public static void anEngineRoomWarmsTheCabinThroughAnOpenDoorway(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        WindColumn windBefore = WindSources.override();
+        WindSources.setOverride(WindColumn.uniform(12, 0));
+        AirflowShipRun.Session session = AirflowShipRun.start(level);
+        BlockPos[] bases = {helper.absolutePos(new BlockPos(2, 1, 2)), helper.absolutePos(new BlockPos(2, 1, 20))};
+        ServerSubLevel[] ships = new ServerSubLevel[2];
+        Vector3d[] at = new Vector3d[2];
+        BlockPos[] anchors = new BlockPos[2];
+        for (int i = 0; i < 2; i++) {
+            BlockPos base = bases[i];
+            List<BlockPos> blocks = doorwayShip(level, base, i == 0);
+            anchors[i] = base.offset(5, 0, 2);
+            ships[i] = dev.ryanhcode.sable.api.SubLevelAssemblyHelper.assembleBlocks(level, anchors[i], blocks,
+                    new dev.ryanhcode.sable.companion.math.BoundingBox3i(base, base.offset(10, 4, 4)));
+            // held up in the open air, as the scenes' ships are (at the ground the wind is sheltered away)
+            at[i] = new Vector3d(ships[i].logicalPose().position()).add(0, ShipScenes.HIGH, 0);
+            hold(helper, ships[i], at[i]);
+            session.ships().keepForTests(ships[i], true);
+        }
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                for (ServerSubLevel ship : ships) {
+                    session.ships().keepForTests(ship, false);
+                    if (!ship.isRemoved()) {
+                        ShipScenes.remove(helper, ship);
+                    }
+                }
+                session.stop();
+                WindSources.setOverride(windBefore);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, ships[0], at[0]);
+                hold(helper, ships[1], at[1]);
+            }
+            if (!done[0] && helper.getTick() >= 3990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(running(session.ships().regionOf(ships[0]))
+                        && running(session.ships().regionOf(ships[1])), "waiting for both ships' regions"))
+                .thenExecute(() -> {
+                    try {
+                        double[][] rise = new double[2][2];
+                        AirflowShipRegions.Region[] rs = new AirflowShipRegions.Region[2];
+                        for (int i = 0; i < 2; i++) {
+                            rs[i] = session.ships().regionOf(ships[i]);
+                            double speed = Math.hypot(rs[i].sentWindX(), rs[i].sentWindZ());
+                            helper.assertTrue(Math.abs(speed - 8.0) < 1e-6, "doorway: cruise capped to 8.0: " + speed);
+                            AirflowShipRun run = AirflowShipRun.of(rs[i], rs[i].sentWindX(), rs[i].sentWindZ());
+                            BlockPos centre = ships[i].getPlot().getCenterBlock();
+                            BlockPos lo = centre.offset(bases[i].offset(6, 1, 1).subtract(anchors[i]));
+                            Box cabin = new Box(lo.getX(), lo.getY(), lo.getZ(), lo.getX() + 3, lo.getY() + 2,
+                                    lo.getZ() + 2);
+                            rise[i][0] = plotMean(run.until(CHECK_SECONDS), cabin);
+                            rise[i][1] = plotMean(run.until(DOORWAY_LONG), cabin);
+                            Meteodyne.LOGGER.info("M9e accept doorway {}: cabin rise {} at {} s, {} at {} s | {} boxes,"
+                                            + " {} ms/step", i == 0 ? "open" : "shut", fmt(rise[i][0]), CHECK_SECONDS,
+                                    fmt(rise[i][1]), DOORWAY_LONG, run.boxes(), fmt(run.stepMs()));
+                            sound(helper, "doorway " + (i == 0 ? "open" : "shut"), rs[i], run);
+                        }
+                        helper.assertTrue(rise[0][0] > DOORWAY_OPEN_60 && rise[0][1] > DOORWAY_OPEN_600,
+                                "doorway: the engine room warms the cabin through the open door: " + rise[0][0]
+                                        + " at 60 s, " + rise[0][1] + " at 10 min");
+                        helper.assertTrue(rise[0][1] > DOORWAY_RATIO * Math.max(rise[1][1], 0.01),
+                                "doorway: by much more than through the shut door: " + rise[0][1] + " vs "
+                                        + rise[1][1]);
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Builds scenario 7's ship in the world at {@code base} and returns its blocks: an 11x5x5 plank shell, the engine
+     * room's air x 1-4 and the cabin's x 6-9 (y 1-3, z 1-3), the wall between them at x 5 with an oak door at z 2
+     * ({@code open} or shut), a lit furnace in the engine room's far corner.
+     */
+    private static List<BlockPos> doorwayShip(ServerLevel level, BlockPos base, boolean open) {
+        List<BlockPos> blocks = new ArrayList<>();
+        for (int y = 0; y <= 4; y++) {
+            for (int z = 0; z <= 4; z++) {
+                for (int x = 0; x <= 10; x++) {
+                    boolean air = y >= 1 && y <= 3 && z >= 1 && z <= 3 && x != 0 && x != 5 && x != 10;
+                    BlockPos p = base.offset(x, y, z);
+                    level.setBlock(p, air ? Blocks.AIR.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                    if (!air) {
+                        blocks.add(p);
+                    }
+                }
+            }
+        }
+        BlockState door = Blocks.OAK_DOOR.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST)
+                .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, open);
+        BlockPos low = base.offset(5, 1, 2), high = low.above();
+        level.setBlock(low, door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER), 18);
+        level.setBlock(high, door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), 18);
+        blocks.add(low);
+        blocks.add(high);
+        BlockPos fire = base.offset(1, 1, 1);
+        level.setBlock(fire, Blocks.FURNACE.defaultBlockState().setValue(
+                net.minecraft.world.level.block.AbstractFurnaceBlock.LIT, true), 3);
+        blocks.add(fire);
+        return blocks;
+    }
+
+    /** A plot box's mean offset over its air cells in a run, C. */
+    private static double plotMean(AirflowShipRun run, Box in) {
+        double sum = 0;
+        int n = 0;
+        for (int y = in.y0(); y <= in.y1(); y++) {
+            for (int z = in.z0(); z <= in.z1(); z++) {
+                for (int x = in.x0(); x <= in.x1(); x++) {
+                    sum += run.t(new BlockPos(x, y, z)) - run.background();
+                    n++;
+                }
+            }
+        }
+        return sum / n;
+    }
+
     // ---- big ships (M9d) ----
 
     /** Game time the S4 border gate steps, s. */
@@ -1319,6 +1465,9 @@ public final class AirflowShipSceneGameTests {
                                 .map(e -> (dev.brights0ng.meteodyne.airflow.AirflowBackgroundLog.Region) e).orElse(null);
                         helper.assertTrue(build != null && build.outside() != null,
                                 "the ship's region is in the dump with its OUTSIDE mask");
+                        long rows = Files.readAllLines(dir.resolve("regions.csv")).stream()
+                                .filter(x -> x.contains("," + build.id() + ",") && x.contains(",SHIP,")).count();
+                        helper.assertTrue(rows > 0, "regions.csv lists the ship's region under its negative id");
                         Meteodyne.LOGGER.info("M9e record {} {}: region {} ({}x{}x{}), wind sent {} m/s, {} records,"
                                         + " {} bodies sends, near {} gate {}: {}", kind.id, state.id, build.id(),
                                 build.nx(), build.ny(), build.nz(), fmt(Math.hypot(build.weather().windX(),
