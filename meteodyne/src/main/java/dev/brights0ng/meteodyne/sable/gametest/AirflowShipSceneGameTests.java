@@ -514,6 +514,11 @@ public final class AirflowShipSceneGameTests {
                 .thenExecute(() -> {
                     try {
                         AirflowShipRegions.Region r = l.region();
+                        // The world's tiles leave it out (neither its heat nor an anchor): it is in the ship's air
+                        helper.assertTrue(!l.session().inWorld(feet),
+                                "s1: a body aboard is not the world tiles' body");
+                        helper.assertTrue(l.session().inWorld(feet.add(0, 0, 20)),
+                                "s1: a body beside the ship is the world tiles'");
                         Vec3 middle = Vec3.atCenterOf(at(l, 3, 1, 0)).add(0, 0.4, 0);
                         AirflowShipRun with = AirflowShipRun.of(r, 0, 0).bodies(List.of(middle)).until(CHECK_SECONDS);
                         AirflowShipRun without = AirflowShipRun.of(r, 0, 0).until(CHECK_SECONDS);

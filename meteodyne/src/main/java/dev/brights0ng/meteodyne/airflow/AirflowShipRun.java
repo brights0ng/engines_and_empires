@@ -42,6 +42,11 @@ public final class AirflowShipRun {
             regions.removeStandIn(name);
         }
 
+        /** Whether a body with its feet at world point {@code feet} heats and anchors the world's tiles (M9c). */
+        public boolean inWorld(net.minecraft.world.phys.Vec3 feet) {
+            return regions.inWorld(feet);
+        }
+
         /** What the airflow debug view would send now: every tile's and ship region's parts. */
         public List<AirflowView.Payload> view() {
             return AirflowView.build(regions);
