@@ -13,6 +13,7 @@
 // (M8e4, decision 63).
 // Edited by Claude: each region's keepers (players and stand-ins) go to its slot for the air thread's budget, and the
 // budget from [heat] (GreedyFluids M8f f2, decisions 67, 71, 72).
+// Edited by Claude: the ships' regions run beside the tiles, on the same air thread; their saves are not written (M9b).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -329,6 +330,8 @@ public final class AirflowRegions implements AirflowSections.Listener {
      */
     private final Map<Long, Live> live = new ConcurrentHashMap<>();
     private AirflowSections sections;
+    /** M9b: the ships' regions, on this manager's air thread and section cache. */
+    private AirflowShipRegions ships;
     private Function<ServerLevel, List<Anchor>> anchors = this::playersAndStandIns;
     /** M8c c4: the stand-ins, by name, in the order added. */
     private final Map<String, StandIn> standIns = new LinkedHashMap<>();
@@ -430,6 +433,11 @@ public final class AirflowRegions implements AirflowSections.Listener {
 
     public ServerLevel level() {
         return level;
+    }
+
+    /** The ships' regions (M9b), or null before {@link #start}. */
+    public AirflowShipRegions ships() {
+        return ships;
     }
 
     public AirflowRuntime runtime() {
@@ -724,6 +732,8 @@ public final class AirflowRegions implements AirflowSections.Listener {
     void start() {
         sections = AirflowSections.open(level);
         sections.addListener(this);
+        ships = new AirflowShipRegions(level, runtime, sections);
+        sections.addListener(ships);
         runtime.start();
     }
 
@@ -740,6 +750,8 @@ public final class AirflowRegions implements AirflowSections.Listener {
         for (Region r : List.copyOf(regions)) {
             retire(r);
         }
+        ships.stop();
+        sections.removeListener(ships);
         floods.clear();
         jobs.clear();
         wantStrips(new LongOpenHashSet());
@@ -762,6 +774,7 @@ public final class AirflowRegions implements AirflowSections.Listener {
         for (Region r : List.copyOf(regions)) {
             service(r, now);
         }
+        ships.tick(now); // M9b
         managerNanos += System.nanoTime() - start;
     }
 
@@ -1764,6 +1777,9 @@ public final class AirflowRegions implements AirflowSections.Listener {
     private void writeSaves() {
         long now = level.getGameTime();
         for (AirflowRuntime.Save s; (s = runtime.pollSave()) != null; ) {
+            if (ships != null && ships.takeSave(s)) {
+                continue; // a ship's: not written into chunks (M9b; part d saves ships)
+            }
             if (s.slot().diverged()) {
                 continue; // packed before its slot ran away, and its tile's saves are being dropped (2026-11-21)
             }

@@ -1,3 +1,4 @@
+// Edited by Claude: ships, plotBounds (a ship's air region, M9b).
 package dev.brights0ng.meteodyne.heat.world;
 
 import java.util.List;
@@ -55,6 +56,19 @@ public interface HeatShips {
      */
     default int[] clipToPlot(int[] box, Object ship) {
         return box;
+    }
+
+    /** Every ship (not removed) in the level. Added by Claude (M9b). */
+    default List<Object> ships(ServerLevel level) {
+        return List.of();
+    }
+
+    /**
+     * The ship's blocks' bounds in its plot, inclusive {@code minX, minY, minZ, maxX, maxY, maxZ}, or null if it has
+     * none. Added by Claude (M9b).
+     */
+    default int[] plotBounds(Object ship) {
+        throw new IllegalArgumentException("not a ship: " + ship);
     }
 
     /** Where the ship is in the world: its bounds. */

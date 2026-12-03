@@ -16,9 +16,13 @@ import java.util.ArrayDeque;
  *       room).</li>
  * </ul>
  * So OUTSIDE is a top segment of each column. DOOR cells are never OUTSIDE and roof what's below them, so opening or
- * shutting a door never changes the set. Pure Java: the caller gives each cell's kind.
+ * shutting a door never changes the set. Pure Java: the caller gives each cell's kind. The other rules of a ship's
+ * region that need no game ({@link AirflowShipRegions}) are here too: its box, its wind and a save laid over a new box.
  */
 public final class AirflowShipCells {
+
+    /** The largest box b2 runs, cells (part d takes the rest). */
+    public static final int MAX_X = 64, MAX_Y = 32, MAX_Z = 64;
 
     /** A cell's kind as the rule sees it: air, a solid, or a door (fluid, never OUTSIDE). */
     public static final byte AIR = 0, SOLID = 1, DOOR = 2;
@@ -103,6 +107,85 @@ public final class AirflowShipCells {
             }
         }
         return out;
+    }
+
+    /**
+     * The box of a ship with block bounds {@code b} (inclusive): grown by 1 on every side and rounded out to whole
+     * 16³ sections. Returns {x0, y0, z0, nx, ny, nz}.
+     */
+    public static int[] box(int[] b) {
+        int x0 = Math.floorDiv(b[0] - 1, 16) * 16, y0 = Math.floorDiv(b[1] - 1, 16) * 16;
+        int z0 = Math.floorDiv(b[2] - 1, 16) * 16;
+        int x1 = Math.floorDiv(b[3] + 1, 16) * 16 + 16, y1 = Math.floorDiv(b[4] + 1, 16) * 16 + 16;
+        int z1 = Math.floorDiv(b[5] + 1, 16) * 16 + 16;
+        return new int[] {x0, y0, z0, x1 - x0, y1 - y0, z1 - z0};
+    }
+
+    /** Whether a box ({@link #box}) is past what b2 runs. */
+    public static boolean tooBig(int[] box) {
+        return box[3] > MAX_X || box[4] > MAX_Y || box[5] > MAX_Z;
+    }
+
+    /** The wind {@code (wx, wz)} with its speed scaled down to at most {@code cap}, m/s; its direction kept. */
+    public static double[] capWind(double wx, double wz, double cap) {
+        double speed = Math.hypot(wx, wz);
+        if (speed <= cap || speed == 0) {
+            return new double[] {wx, wz};
+        }
+        double k = Math.max(0, cap) / speed;
+        return new double[] {wx * k, wz * k};
+    }
+
+    /**
+     * The OUTSIDE mask of a box from its sections' codes (AirflowRegionModel.Spec's section order) and the
+     * ship's bounds (plot blocks, inclusive), or null if a section isn't cached.
+     */
+    public static boolean[] outside(int[] box, int[] bounds, AirflowSections.Codes[] codes, AirflowCells.Table table) {
+        int nx = box[3], ny = box[4], nz = box[5], nsx = nx / 16, nsz = nz / 16;
+        byte[] kinds = new byte[nx * ny * nz];
+        for (int c = 0; c < codes.length; c++) {
+            if (codes[c] == null) {
+                return null;
+            }
+            int i = c % nsx, k = c / nsx % nsz, j = c / (nsx * nsz);
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        AirflowCells.Kind kind = table.cell(codes[c].code(x, y, z)).kind();
+                        kinds[((16 * j + y) * nz + 16 * k + z) * nx + 16 * i + x] = switch (kind) {
+                            case AIR -> AIR;
+                            case SOLID -> SOLID;
+                            case DOOR_SHUT, DOOR_OPEN -> DOOR;
+                        };
+                    }
+                }
+            }
+        }
+        int[] b = {bounds[0] - box[0], bounds[1] - box[1], bounds[2] - box[2], bounds[3] - box[0],
+                bounds[4] - box[1], bounds[5] - box[2]};
+        return outside(nx, ny, nz, kinds, b);
+    }
+
+    /** A save's sections laid over another box (null where the save has none; null if none at all). */
+    public static AirflowSaved.Section[] savedOver(AirflowSaved.Tile t, int[] box) {
+        int nsx = box[3] / 16, nsy = box[4] / 16, nsz = box[5] / 16;
+        AirflowSaved.Section[] out = new AirflowSaved.Section[nsx * nsy * nsz];
+        boolean any = false;
+        for (int j = 0; j < nsy; j++) {
+            for (int k = 0; k < nsz; k++) {
+                for (int i = 0; i < nsx; i++) {
+                    int ti = ((box[0] - t.x0()) >> 4) + i, tj = ((box[1] - t.y0()) >> 4) + j;
+                    int tk = ((box[2] - t.z0()) >> 4) + k;
+                    if (ti < 0 || tj < 0 || tk < 0 || ti >= t.nsx() || tj >= t.nsy() || tk >= t.nsz()) {
+                        continue;
+                    }
+                    AirflowSaved.Section s = t.sections()[(tj * t.nsz() + tk) * t.nsx() + ti];
+                    out[(j * nsz + k) * nsx + i] = s;
+                    any |= s != null;
+                }
+            }
+        }
+        return any ? out : null;
     }
 
     private static boolean inside(int[] b, int x, int y, int z) {

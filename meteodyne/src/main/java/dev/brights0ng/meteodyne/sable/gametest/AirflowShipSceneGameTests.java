@@ -1,0 +1,506 @@
+// Written by Claude (M9b).
+package dev.brights0ng.meteodyne.sable.gametest;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+import dev.brights0ng.meteodyne.Meteodyne;
+import dev.brights0ng.meteodyne.airflow.AirflowRuntime;
+import dev.brights0ng.meteodyne.airflow.AirflowShipRegions;
+import dev.brights0ng.meteodyne.airflow.AirflowShipRun;
+import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Box;
+import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Kind;
+import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Room;
+import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Scene;
+import dev.brights0ng.meteodyne.wind.WindSources;
+import dev.brights0ng.paradynelib.gametest.GameTestStructures;
+import dev.brights0ng.paradynelib.wind.WindColumn;
+import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestGenerator;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.TestFunction;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+/**
+ * GreedyFluids M9b: the test ships ({@link ShipScenes}) under AIRFLOW, each ship one region in its plot
+ * ({@link AirflowShipRegions}). Part b's gate.
+ * <ul>
+ *   <li>Always on: S1–S3, each about a minute of game time. The live region runs on the air thread; the orderings are
+ *       read from a copy of it built from the same spec and stepped here for {@link #CHECK_SECONDS} (its energy
+ *       budget step by step, and AirflowPlausibility's band on every step). S1: room A warms, room B (shut door) stays
+ *       below it, the deck reads the background; an edit is posted and one that changes the OUTSIDE set rebuilds the
+ *       region. S2 at 12 m/s: the region takes the cap, 8.0 m/s; air moves through the open hatch; the engine room
+ *       ends cooler than moored. S3: the hold stays below room A. And the lifecycle: a region retires after its grace
+ *       with nobody near, and at once when its ship is removed.</li>
+ *   <li>Report-only, with {@code -Pmeteodyne.shipScenes}: 10 minutes of each scene in each flight state, written to
+ *       {@code airflow-<scene>-<state>.json} in {@code build/m9b} beside M9a's {@code build/m9a}.</li>
+ * </ul>
+ * Needs Sable: registered by {@code MeteodyneSable} only when Sable is loaded.
+ */
+@PrefixGameTestTemplate(false)
+public final class AirflowShipSceneGameTests {
+
+    private static final String SCRATCH = GameTestStructures.EMPTY;
+    private static final String TEMPLATE = Meteodyne.MODID + ":" + GameTestStructures.EMPTY;
+    /** Game time the always-on checks step, s. */
+    private static final double CHECK_SECONDS = 60;
+    /** Game time each report state runs, s (10 minutes, as M9a's LEGACY). */
+    private static final double SECONDS = 600;
+    /** The turn: 12 m/s swung 90 degrees over this many seconds, in one-second steps (as M9a's). */
+    private static final int TURN_SECONDS = 10;
+    /** The most the energy budget may miss by over a run, relative to its gross terms. */
+    private static final double RESIDUAL = 1e-3;
+
+    enum State {
+        MOORED("moored", 0),
+        CRUISE4("cruise4", 4),
+        CRUISE12("cruise12", 12),
+        TURNING("turning", 12),
+        HANGAR("hangar", 12);
+
+        final String id;
+        final double speed;
+
+        State(String id, double speed) {
+            this.id = id;
+            this.speed = speed;
+        }
+    }
+
+    // ---- helpers ----
+
+    /** A scene under AIRFLOW, its region kept open, until {@link #close}. */
+    private record Live(Scene scene, AirflowShipRun.Session session, WindColumn windBefore) {
+        ServerSubLevel ship() {
+            return scene.ship();
+        }
+
+        AirflowShipRegions ships() {
+            return session.ships();
+        }
+
+        AirflowShipRegions.Region region() {
+            return ships().regionOf(ship());
+        }
+    }
+
+    private static Live open(GameTestHelper helper, Kind kind, double windX, double windZ) {
+        WindColumn before = WindSources.override();
+        WindSources.setOverride(WindColumn.uniform(windX, windZ));
+        AirflowShipRun.Session session = AirflowShipRun.start(helper.getLevel());
+        Scene scene = ShipScenes.build(helper, kind);
+        session.ships().keepForTests(scene.ship(), true);
+        return new Live(scene, session, before);
+    }
+
+    private static void close(GameTestHelper helper, Live l) {
+        l.ships().keepForTests(l.ship(), false);
+        ShipScenes.remove(helper, l.ship());
+        l.session().stop();
+        WindSources.setOverride(l.windBefore());
+    }
+
+    /** Whether the ship's region is built and has stepped. */
+    private static boolean running(AirflowShipRegions.Region r) {
+        return r != null && r.slot() != null && r.slot().status() == AirflowRuntime.Status.RUNNING
+                && r.slot().steps() >= 2 && !r.rebuilding();
+    }
+
+    /** Runs {@code body} once the scene's region runs, then cleans up and succeeds (or fails, cleaning up). */
+    private static void whenRunning(GameTestHelper helper, Live l, Consumer<AirflowShipRegions.Region> body) {
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                close(helper, l);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0] && helper.getTick() >= 1990) {
+                cleanup.run(); // about to time out: leave nothing running
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(running(l.region()),
+                        "waiting for the ship's region to run: " + l.region()))
+                .thenExecute(() -> {
+                    try {
+                        body.accept(l.region());
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /** The plot block at a scene position. */
+    private static BlockPos at(Live l, int x, int y, int z) {
+        return ShipScenes.plot(l.ship(), x, y, z);
+    }
+
+    /** A room's mean offset over its air cells, C. */
+    private static double mean(AirflowShipRun run, ServerSubLevel ship, Box in) {
+        double sum = 0;
+        int n = 0;
+        for (int y = in.y0(); y <= in.y1(); y++) {
+            for (int z = in.z0(); z <= in.z1(); z++) {
+                for (int x = in.x0(); x <= in.x1(); x++) {
+                    if (ShipScenes.isAir(ship, x, y, z)) {
+                        sum += run.t(ShipScenes.plot(ship, x, y, z)) - run.background();
+                        n++;
+                    }
+                }
+            }
+        }
+        return n == 0 ? Double.NaN : sum / n;
+    }
+
+    private static Box room(Scene s, String name) {
+        for (Room r : s.rooms()) {
+            if (r.name().equals(name)) {
+                return r.inside();
+            }
+        }
+        throw new IllegalArgumentException(name);
+    }
+
+    /** The energy budget and the live region's health. */
+    private static void sound(GameTestHelper helper, String what, AirflowShipRegions.Region r, AirflowShipRun... runs) {
+        for (AirflowShipRun run : runs) {
+            helper.assertTrue(run.residual() <= RESIDUAL, what + ": the energy budget closes within " + RESIDUAL
+                    + ": " + run.residual() + " (terms " + java.util.Arrays.toString(run.budget()) + ")");
+            helper.assertTrue(run.desyncs() == 0, what + ": no desyncs in the copy");
+        }
+        AirflowRuntime.Slot slot = r.slot();
+        helper.assertTrue(slot.failures() == 0 && slot.status() == AirflowRuntime.Status.RUNNING,
+                what + ": the live region never failed: " + slot.failure());
+        helper.assertTrue(slot.counters().desyncs() == 0, what + ": no desyncs live: " + slot.counters());
+    }
+
+    // ---- always on ----
+
+    /** S1 moored: room A warms, room B below it, the deck reads the background; edits posted, and rebuilt. */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_s1", timeoutTicks = 2000)
+    public static void s1AirflowWarmsRoomAAboveRoomBAndTheDeckIsOutside(GameTestHelper helper) {
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        int[] edits = new int[2];
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                close(helper, l);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0] && helper.getTick() >= 1990) {
+                cleanup.run();
+            }
+        });
+        BlockState roof = ShipScenes.get(l.ship(), -3, 4, 0);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(running(l.region()), "waiting for S1's region"))
+                .thenExecute(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    AirflowShipRun run = AirflowShipRun.of(r, r.sentWindX(), r.sentWindZ()).until(CHECK_SECONDS);
+                    double a = mean(run, l.ship(), room(l.scene(), "roomA"));
+                    double b = mean(run, l.ship(), room(l.scene(), "roomB"));
+                    BlockPos deck = at(l, 0, 2, 4);
+                    helper.assertTrue(run.outside(deck), "s1: the deck air is OUTSIDE");
+                    helper.assertTrue(!run.outside(at(l, -3, 2, 0)), "s1: room A is simulated");
+                    helper.assertTrue(a > 0.5, "s1: room A warms: " + a);
+                    helper.assertTrue(b < a, "s1: room B (shut door) stays below room A: " + b + " vs " + a);
+                    double d = run.t(deck) - run.background();
+                    helper.assertTrue(Math.abs(d) < 0.05, "s1: the deck reads the background: " + d);
+                    sound(helper, "s1", r, run);
+                    Meteodyne.LOGGER.info("M9b AIRFLOW s1 check {} s: roomA {} roomB {} deck {} | box {} | {} boxes,"
+                                    + " {} ms/step, residual {}", CHECK_SECONDS, fmt(a), fmt(b), fmt(d),
+                            java.util.Arrays.toString(r.box()), run.boxes(), fmt(run.stepMs()), run.residual());
+                    // An edit inside room B leaves the OUTSIDE set alone: posted
+                    edits[0] = (int) r.slot().counters().edits();
+                    ShipScenes.set(l.ship(), 3, 1, 0, Blocks.OAK_PLANKS.defaultBlockState());
+                })
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    helper.assertTrue(r.slot().counters().edits() > edits[0], "waiting for the edit to be posted");
+                    helper.assertTrue(r.rebuilds() == 0, "s1: an edit inside a room is posted, not rebuilt");
+                })
+                .thenExecute(() -> {
+                    // A hole in room A's roof opens it to the sky: the OUTSIDE set changes and the region is rebuilt
+                    edits[1] = l.region().rebuilds();
+                    ShipScenes.set(l.ship(), -3, 4, 0, Blocks.AIR.defaultBlockState());
+                })
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    helper.assertTrue(r.rebuilds() > edits[1] && running(r),
+                            "waiting for the region to be rebuilt from its save");
+                })
+                .thenExecute(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    AirflowShipRun run = AirflowShipRun.of(r, 0, 0);
+                    helper.assertTrue(run.outside(at(l, -3, 4, 0)), "s1: the roof hole is OUTSIDE");
+                    helper.assertTrue(mean(run, l.ship(), room(l.scene(), "roomA")) > 0.25,
+                            "s1: the rebuilt region kept room A's heat");
+                    sound(helper, "s1 rebuilt", r, run.until(5));
+                    ShipScenes.set(l.ship(), -3, 4, 0, roof);
+                    cleanup.run();
+                })
+                .thenSucceed();
+    }
+
+    /** S2 at 12 m/s: the region takes 8.0; air moves through the open hatch; the engine room is cooler than moored. */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_s2", timeoutTicks = 2000)
+    public static void s2AirflowTakesTheCappedWindThroughTheHatch(GameTestHelper helper) {
+        Live l = open(helper, Kind.S2_ENGINE, 12, 0);
+        whenRunning(helper, l, r -> {
+            double speed = Math.hypot(r.sentWindX(), r.sentWindZ());
+            helper.assertTrue(Math.abs(speed - 8.0) < 1e-6, "s2: 12 m/s is capped to 8.0: " + speed);
+            AirflowShipRun windy = AirflowShipRun.of(r, r.sentWindX(), r.sentWindZ()).until(CHECK_SECONDS);
+            AirflowShipRun moored = AirflowShipRun.of(r, 0, 0).until(CHECK_SECONDS);
+            Box engine = room(l.scene(), "engine");
+            double w = mean(windy, l.ship(), engine), m = mean(moored, l.ship(), engine);
+            double hatch = windy.speed(at(l, -3, 4, 0)), still = moored.speed(at(l, -3, 4, 0));
+            double cabin = mean(windy, l.ship(), room(l.scene(), "cabin"));
+            Meteodyne.LOGGER.info("M9b AIRFLOW s2 check {} s: engine {} (moored {}) cabin {} hatch {} m/s (moored {},"
+                            + " below it {}) | box {} | {} boxes, {} ms/step, residual {}", CHECK_SECONDS, fmt(w),
+                    fmt(m), fmt(cabin), hatch, still, windy.speed(at(l, -3, 3, 0)), java.util.Arrays.toString(r.box()),
+                    windy.boxes(), fmt(windy.stepMs()), windy.residual());
+            helper.assertTrue(hatch > 0.01, "s2: air moves through the open hatch: " + hatch + " m/s");
+            helper.assertTrue(w < m, "s2: the engine room ends cooler at 12 m/s than moored: " + w + " vs " + m);
+            sound(helper, "s2", r, windy, moored);
+        });
+    }
+
+    /** S3 moored: the hold stays below room A. */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_s3", timeoutTicks = 2000)
+    public static void s3AirflowKeepsTheHoldBelowRoomA(GameTestHelper helper) {
+        Live l = open(helper, Kind.S3_HOLD, 0, 0);
+        whenRunning(helper, l, r -> {
+            AirflowShipRun run = AirflowShipRun.of(r, r.sentWindX(), r.sentWindZ()).until(CHECK_SECONDS);
+            double a = mean(run, l.ship(), room(l.scene(), "roomA"));
+            double hold = mean(run, l.ship(), room(l.scene(), "hold"));
+            helper.assertTrue(hold < a, "s3: the hold stays below room A: " + hold + " vs " + a);
+            helper.assertTrue(!run.outside(at(l, -3, -2, 0)), "s3: the hold is simulated");
+            sound(helper, "s3", r, run);
+            Meteodyne.LOGGER.info("M9b AIRFLOW s3 check {} s: roomA {} hold {} | box {} | {} boxes, {} ms/step,"
+                            + " residual {}", CHECK_SECONDS, fmt(a), fmt(hold), java.util.Arrays.toString(r.box()),
+                    run.boxes(), fmt(run.stepMs()), run.residual());
+        });
+    }
+
+    /** A region retires after its grace with nobody near, and at once when its ship is removed. */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_life", timeoutTicks = 2400)
+    public static void aShipRegionRetiresAfterItsGraceAndAtOnceWhenRemoved(GameTestHelper helper) {
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        Scene second = ShipScenes.build(helper, Kind.S1_CABIN);
+        l.ships().keepForTests(second.ship(), true);
+        long[] left = {-1};
+        long[] counts = new long[5];
+        boolean[] done = {false, false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                if (!done[1]) {
+                    ShipScenes.remove(helper, second.ship());
+                }
+                close(helper, l);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0] && helper.getTick() >= 2390) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(running(l.region())
+                        && running(l.ships().regionOf(second.ship())), "waiting for both ships' regions"))
+                .thenExecute(() -> {
+                    counts[0] = l.ships().counts()[2];
+                    done[1] = true;
+                    ShipScenes.remove(helper, second.ship()); // removed: its region retires at once
+                    left[0] = helper.getTick();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(l.ships().regionOf(second.ship()) == null,
+                        "waiting for the removed ship's region to retire"))
+                .thenExecute(() -> {
+                    long took = helper.getTick() - left[0];
+                    helper.assertTrue(took <= 2 * AirflowShipRegionsTicks.SCAN, "the removed ship's region retires at"
+                            + " its next scan: " + took + " ticks");
+                    helper.assertTrue(l.ships().counts()[2] == counts[0] + 1, "counted as a removal");
+                    helper.assertTrue(running(l.region()), "the other ship's region runs on");
+                    l.ships().keepForTests(l.ship(), false); // nobody near from now on
+                    left[0] = helper.getTick();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(l.region() == null, "waiting for the grace to run out"))
+                .thenExecute(() -> {
+                    long took = helper.getTick() - left[0];
+                    helper.assertTrue(took >= 600 && took <= 600 + 2 * AirflowShipRegionsTicks.SCAN,
+                            "the region retires 30 s after the last one near left: " + took + " ticks");
+                    cleanup.run();
+                })
+                .thenSucceed();
+    }
+
+    /** The manager's scan period, ticks (as {@code AirflowShipRegions.SCAN_TICKS}). */
+    private static final class AirflowShipRegionsTicks {
+        static final int SCAN = 20;
+    }
+
+    // ---- report-only ----
+
+    /** The report tests, with {@code -Pmeteodyne.shipScenes}; none without it. */
+    @GameTestGenerator
+    public static List<TestFunction> reports() {
+        List<TestFunction> out = new ArrayList<>();
+        if (System.getProperty("meteodyne.shipScenes") == null) {
+            return out;
+        }
+        for (Kind kind : List.of(Kind.S1_CABIN, Kind.S2_ENGINE, Kind.S3_HOLD)) {
+            for (State state : State.values()) {
+                String name = (kind.id + "_" + state.id).replace('-', '_');
+                out.add(new TestFunction("airflow_ship_report_" + name, "airflowshipscenegametests.airflow_" + name,
+                        TEMPLATE, 2400, 0, true, h -> report(h, kind, state)));
+            }
+        }
+        return out;
+    }
+
+    private static Path output() throws IOException {
+        Path m9a = Path.of(System.getProperty("meteodyne.shipScenesOutput", "build/m9a"));
+        Path dir = m9a.resolveSibling("m9b");
+        Files.createDirectories(dir);
+        return dir;
+    }
+
+    /** One scene in one flight state: AIRFLOW for 10 minutes of game time, then the report. */
+    private static void report(GameTestHelper helper, Kind kind, State state) {
+        double startX = state == State.TURNING ? state.speed * Math.cos(Math.toRadians(4.5)) : state.speed;
+        double startZ = state == State.TURNING ? state.speed * Math.sin(Math.toRadians(4.5)) : 0;
+        Live l = open(helper, kind, startX, startZ);
+        int[][] roof = {null};
+        if (state == State.HANGAR) {
+            roof[0] = hangar(helper, l.ship());
+        }
+        Runnable clearRoof = () -> {
+            if (roof[0] != null) {
+                int[] b = roof[0];
+                for (int x = b[0]; x <= b[2]; x++) {
+                    for (int z = b[1]; z <= b[3]; z++) {
+                        helper.getLevel().setBlock(new BlockPos(x, b[4], z), Blocks.AIR.defaultBlockState(), 2);
+                    }
+                }
+                roof[0] = null;
+            }
+        };
+        whenRunning(helper, l, r -> {
+            try {
+                // The background stays the one the region was built at (the game test server's clock runs fast, and a
+                // background moving under the run would read as rooms below it); the wind is the ship's own
+                double[] a = l.ships().airNow(r);
+                AirflowShipRun run = AirflowShipRun.of(r, a[1], a[2]);
+                double t = run.background();
+                double y0 = l.ship().boundingBox().minY();
+                if (state == State.TURNING) {
+                    for (int i = 0; i < TURN_SECONDS; i++) {
+                        double angle = Math.toRadians(90.0 * (i + 0.5) / TURN_SECONDS);
+                        WindSources.setOverride(WindColumn.uniform(state.speed * Math.cos(angle),
+                                state.speed * Math.sin(angle)));
+                        a = l.ships().airNow(r);
+                        run.weather(t, a[1], a[2]).until(i + 1);
+                    }
+                    WindSources.setOverride(WindColumn.uniform(0, state.speed));
+                    a = l.ships().airNow(r);
+                    run.weather(t, a[1], a[2]);
+                }
+                run.until(SECONDS);
+                Map<String, Double> rooms = new LinkedHashMap<>();
+                for (Room room : l.scene().rooms()) {
+                    rooms.put(room.name(), mean(run, l.ship(), room.inside()));
+                }
+                JsonObject json = new JsonObject();
+                json.addProperty("scene", kind.id);
+                json.addProperty("state", state.id);
+                json.addProperty("engine", "AIRFLOW");
+                json.addProperty("seconds", SECONDS);
+                JsonObject roomJson = new JsonObject();
+                rooms.forEach((k, v) -> roomJson.addProperty(k, round(v)));
+                json.add("roomMeanOffsetC", roomJson);
+                if (l.scene().hatchRoom() != null) {
+                    json.addProperty("hatchMinusClosedC", round(rooms.get(l.scene().hatchRoom())
+                            - rooms.get(l.scene().closedRoom())));
+                }
+                if (l.scene().hold() != null) {
+                    json.addProperty("holdMeanC", round(rooms.get(l.scene().hold())));
+                }
+                JsonObject air = new JsonObject();
+                air.addProperty("backgroundC", round(t));
+                air.addProperty("shipMovedY", round(l.ship().boundingBox().minY() - y0));
+                air.addProperty("windX", round(a[1]));
+                air.addProperty("windZ", round(a[2]));
+                json.add("shipAirAtEnd", air);
+                JsonArray box = new JsonArray();
+                for (int v : run.box()) {
+                    box.add(v);
+                }
+                json.add("box", box);
+                json.addProperty("boxes", run.boxes());
+                json.addProperty("steps", run.steps());
+                json.addProperty("stepMs", round(run.stepMs()));
+                json.addProperty("residual", run.residual());
+                json.addProperty("worstStepResidual", run.worstStepResidual());
+                Path file = output().resolve("airflow-" + kind.id + "-" + state.id + ".json");
+                Files.writeString(file, new GsonBuilder().setPrettyPrinting().serializeSpecialFloatingPointValues()
+                        .create().toJson(json) + "\n");
+                StringBuilder line = new StringBuilder();
+                rooms.forEach((k, v) -> line.append(' ').append(k).append('=').append(fmt(v)));
+                Meteodyne.LOGGER.info("M9b AIRFLOW {} {}:{} | wind {},{} | box {} | {} boxes, {} ms/step, residual {}",
+                        kind.id, state.id, line, fmt(a[1]), fmt(a[2]), java.util.Arrays.toString(run.box()),
+                        run.boxes(), fmt(run.stepMs()), run.residual());
+            } catch (IOException e) {
+                helper.fail("ship scene report: " + e);
+            } finally {
+                clearRoof.run();
+            }
+        });
+    }
+
+    /** A world roof over the whole ship (a hangar), 3 blocks above its top, as M9a builds it. */
+    private static int[] hangar(GameTestHelper helper, ServerSubLevel ship) {
+        BoundingBox3dc b = ship.boundingBox();
+        int y = (int) Math.ceil(b.maxY()) + 3;
+        int x0 = (int) Math.floor(b.minX()) - 2, z0 = (int) Math.floor(b.minZ()) - 2;
+        int x1 = (int) Math.ceil(b.maxX()) + 2, z1 = (int) Math.ceil(b.maxZ()) + 2;
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                helper.getLevel().setBlock(new BlockPos(x, y, z), Blocks.STONE.defaultBlockState(), 2);
+            }
+        }
+        return new int[] {x0, z0, x1, z1, y};
+    }
+
+    private static double round(double v) {
+        return Math.round(v * 1000) / 1000.0;
+    }
+
+    private static String fmt(double v) {
+        return String.format(Locale.ROOT, "%.2f", v);
+    }
+
+    private AirflowShipSceneGameTests() {
+    }
+}

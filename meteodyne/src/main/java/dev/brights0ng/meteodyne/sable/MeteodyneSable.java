@@ -1,8 +1,10 @@
 // Edited by ChatGPT: registered the optional ship instrument integration test.
 // Edited by Claude (M9a): registered the ship scene tests.
+// Edited by Claude: registered the AIRFLOW ship scene tests (M9b).
 package dev.brights0ng.meteodyne.sable;
 
 import dev.brights0ng.meteodyne.heat.world.HeatShips;
+import dev.brights0ng.meteodyne.sable.gametest.AirflowShipSceneGameTests;
 import dev.brights0ng.meteodyne.sable.gametest.HeatShipGameTests;
 import dev.brights0ng.meteodyne.sable.gametest.ShipLightningGameTests;
 import dev.brights0ng.meteodyne.sable.gametest.ShipPersonClimateGameTests;
@@ -51,5 +53,6 @@ public final class MeteodyneSable {
         event.register(ShipInstrumentGameTests.class);
         event.register(WindGameTests.class);
         event.register(ShipSceneGameTests.class);
+        event.register(AirflowShipSceneGameTests.class);
     }
 }
