@@ -1,4 +1,5 @@
 // Written by Claude (M9b).
+// Edited by Claude: S2 asserts the engine room's ordering, not flow through its lone hatch (M9b, decision 16).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -45,8 +46,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       read from a copy of it built from the same spec and stepped here for {@link #CHECK_SECONDS} (its energy
  *       budget step by step, and AirflowPlausibility's band on every step). S1: room A warms, room B (shut door) stays
  *       below it, the deck reads the background; an edit is posted and one that changes the OUTSIDE set rebuilds the
- *       region. S2 at 12 m/s: the region takes the cap, 8.0 m/s; air moves through the open hatch; the engine room
- *       ends cooler than moored. S3: the hold stays below room A. And the lifecycle: a region retires after its grace
+ *       region. S2 at 12 m/s: the region takes the cap, 8.0 m/s, and the engine room ends cooler than moored (the
+ *       wind's exchange at the open hatch; decision 16). S3: the hold stays below room A. And the lifecycle: a region retires after its grace
  *       with nobody near, and at once when its ship is removed.</li>
  *   <li>Report-only, with {@code -Pmeteodyne.shipScenes}: 10 minutes of each scene in each flight state, written to
  *       {@code airflow-<scene>-<state>.json} in {@code build/m9b} beside M9a's {@code build/m9a}.</li>
@@ -263,7 +264,7 @@ public final class AirflowShipSceneGameTests {
                 .thenSucceed();
     }
 
-    /** S2 at 12 m/s: the region takes 8.0; air moves through the open hatch; the engine room is cooler than moored. */
+    /** S2 at 12 m/s: the region takes 8.0, and its engine room ends cooler than moored (the hatch's exchange). */
     @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_s2", timeoutTicks = 2000)
     public static void s2AirflowTakesTheCappedWindThroughTheHatch(GameTestHelper helper) {
         Live l = open(helper, Kind.S2_ENGINE, 12, 0);
@@ -280,7 +281,9 @@ public final class AirflowShipSceneGameTests {
                             + " below it {}) | box {} | {} boxes, {} ms/step, residual {}", CHECK_SECONDS, fmt(w),
                     fmt(m), fmt(cabin), hatch, still, windy.speed(at(l, -3, 3, 0)), java.util.Arrays.toString(r.box()),
                     windy.boxes(), fmt(windy.stepMs()), windy.residual());
-            helper.assertTrue(hatch > 0.01, "s2: air moves through the open hatch: " + hatch + " m/s");
+            // No assert on the air through the hatch: one cell face carries one normal velocity, so a lone opening
+            // passes no net flow (it reads about 3e-6 m/s). The wind reaches the room as the opening's heat exchange
+            // with the background (GreedyFluids 7ecf20b, decision 16), which the engine room's ordering below reads.
             helper.assertTrue(w < m, "s2: the engine room ends cooler at 12 m/s than moored: " + w + " vs " + m);
             sound(helper, "s2", r, windy, moored);
         });
