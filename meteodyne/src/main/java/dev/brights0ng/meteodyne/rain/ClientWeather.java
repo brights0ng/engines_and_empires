@@ -10,25 +10,34 @@ import dev.brights0ng.meteodyne.climate.Temperature;
  * <ul>
  *   <li><b>Drift</b> ({@link #windX}): the server's wind averaged over the rain's fall ({@link WindAverage}), so the
  *       client's wet patch matches the server's; eased toward each sync over {@link #WIND_EASE_TICKS}.</li>
- *   <li><b>Lean</b> ({@link #slant()}): the surface wind averaged over 15 s with a capped rate of change, and its
- *       history, so gusts bend only new rain ({@link RainSlant}).</li>
+ *   <li><b>Lean</b> ({@link #slant()}): the mean surface wind averaged over 15 s with a capped rate of change, and its
+ *       history, so changes bend only new rain ({@link RainSlant}).</li>
+ *   <li><b>Gusts</b> (2026-12-04): the shared gust field ({@link #gust}), carried by the mean wind eased over
+ *       {@link #MEAN_EASE_TICKS}, and storm outflow ({@link #front}), the synced surface wind less the mean, eased over
+ *       only {@link #FRONT_EASE_TICKS} so a storm's arrival swings the rain (Bright: it skips the lean's smoothing).</li>
  * </ul>
  */
 public final class ClientWeather {
 
     public static final double WIND_EASE_TICKS = 60;
+    public static final double MEAN_EASE_TICKS = 40;
+    public static final double FRONT_EASE_TICKS = 20;
 
     /** What the last sync said; see {@link WeatherSyncPayload} for the fields. */
     public record State(boolean localized, double surfaceX, double surfaceZ, double aloftX, double aloftZ, double driftX,
                         double driftZ, int seaLevel, double coolingScale, double maxCooling, int originX, int originZ,
                         int spacing, int size, float[] temperatures, float[] humidities, double noseMelt,
-                        double noseCold, int forced) {
+                        double noseCold, int forced, double meanX, double meanZ, long gustSeed,
+                        double gustIntensity) {
     }
 
     private static volatile State last;
     /** The eased drift wind: x, z (m/s). */
     private static final double[] wind = new double[2];
     private static boolean windSet;
+    /** The eased mean wind (carries the gusts) and storm outflow: x, z (m/s). */
+    private static final double[] mean = new double[2];
+    private static final double[] front = new double[2];
     private static final RainSlant SLANT = new RainSlant();
 
     public static void accept(State state) {
@@ -36,6 +45,10 @@ public final class ClientWeather {
         if (!windSet && state != null) {
             wind[0] = state.driftX();
             wind[1] = state.driftZ();
+            mean[0] = state.meanX();
+            mean[1] = state.meanZ();
+            front[0] = state.surfaceX() - state.meanX();
+            front[1] = state.surfaceZ() - state.meanZ();
             windSet = true;
         }
     }
@@ -44,6 +57,8 @@ public final class ClientWeather {
         last = null;
         windSet = false;
         java.util.Arrays.fill(wind, 0);
+        java.util.Arrays.fill(mean, 0);
+        java.util.Arrays.fill(front, 0);
         SLANT.reset();
     }
 
@@ -56,7 +71,36 @@ public final class ClientWeather {
         double a = 1 - Math.exp(-1 / WIND_EASE_TICKS);
         wind[0] += (p.driftX() - wind[0]) * a;
         wind[1] += (p.driftZ() - wind[1]) * a;
-        SLANT.step(p.surfaceX(), p.surfaceZ());
+        double m = 1 - Math.exp(-1 / MEAN_EASE_TICKS);
+        mean[0] += (p.meanX() - mean[0]) * m;
+        mean[1] += (p.meanZ() - mean[1]) * m;
+        double f = 1 - Math.exp(-1 / FRONT_EASE_TICKS);
+        front[0] += (p.surfaceX() - p.meanX() - front[0]) * f;
+        front[1] += (p.surfaceZ() - p.meanZ() - front[1]) * f;
+        SLANT.step(p.meanX(), p.meanZ());
+    }
+
+    /**
+     * The gust at (x, z) at time {@code seconds} (game ticks / 20), into {@code out} {x, z, along-wind deviations}, as
+     * the server has it ({@code GustField}); none before the first sync.
+     */
+    public static void gust(double x, double z, double seconds, double[] out) {
+        State p = last;
+        if (p == null) {
+            out[0] = out[1] = out[2] = 0;
+            return;
+        }
+        dev.brights0ng.meteodyne.wind.GustField.at(p.gustSeed(), p.gustIntensity(), mean[0], mean[1], x, z, seconds,
+                out);
+    }
+
+    /** Storm outflow at the player (eased), m/s {x, z}: blows across the whole drawn rain at once. */
+    public static double frontX() {
+        return front[0];
+    }
+
+    public static double frontZ() {
+        return front[1];
     }
 
     /** Whether the pack's rain model is on (true until the server says otherwise). */

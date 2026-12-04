@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 
 import dev.brights0ng.meteodyne.Meteodyne;
 import dev.brights0ng.meteodyne.rain.ClientWeather;
+import dev.brights0ng.meteodyne.rain.GustBend;
 import dev.brights0ng.meteodyne.rain.LocalWeather;
 import dev.brights0ng.meteodyne.rain.Precip;
 import dev.brights0ng.meteodyne.rain.RainColumn;
@@ -88,6 +89,11 @@ import net.minecraft.world.phys.Vec3;
  * <h2>Rain colour (2026-10-09, Bright)</h2>
  * Rain uses its own texture (made in code, {@link #paleRain}): thin pale blue-grey drops, more see-through than
  * vanilla's bright blue.
+ *
+ * <h2>Gusts (2026-12-04, Bright)</h2>
+ * Each streak is also bent by the gust where it passes eye level ({@link GustBend}: the field the server's ships feel,
+ * bends running down from above, pinned where it lands), and drawn denser and greyer where the gust blows harder.
+ * The shared lean above is the mean wind only; storm outflow joins the gusts, unsmoothed.
  */
 public final class LocalRainRenderer {
 
@@ -139,6 +145,8 @@ public final class LocalRainRenderer {
 
     private static final Long2ObjectOpenHashMap<RainColumn> COLUMNS = new Long2ObjectOpenHashMap<>();
     private static final PrecipSounds SOUNDS = new PrecipSounds();
+    private static final GustBend GUSTS = new GustBend();
+    private static final double[] BEND = new double[2];
     private static int rainSoundTime;
     private static double pivot = Double.NaN;
     private static double prevPivot = Double.NaN;
@@ -242,6 +250,7 @@ public final class LocalRainRenderer {
         rebuildTickShapes(cam.y, snapped);
         if (clouds) {
             visit(level, cam, tick);
+            bendAll(cam, tick);
         }
         for (ObjectIterator<Long2ObjectMap.Entry<RainColumn>> it = COLUMNS.long2ObjectEntrySet().fastIterator();
              it.hasNext(); ) {
@@ -311,6 +320,36 @@ public final class LocalRainRenderer {
                 }
                 c.seenTick = tick;
             }
+        }
+    }
+
+    /** Works out the gusts around the camera and how they bend every streak seen this tick. */
+    private static void bendAll(Vec3 cam, long tick) {
+        boolean rain = false, snow = false;
+        for (RainColumn c : COLUMNS.values()) {
+            if (c.seenTick == tick && c.active) {
+                if (c.look == Precip.SNOW) {
+                    snow = true;
+                } else {
+                    rain = true;
+                }
+            }
+        }
+        if (!rain && !snow) {
+            return;
+        }
+        GUSTS.update(ClientWeather::gust, cam.x, cam.z, radius() + 2, tick / 20.0, rain, snow);
+        double fx = ClientWeather.frontX(), fz = ClientWeather.frontZ();
+        for (Long2ObjectMap.Entry<RainColumn> e : COLUMNS.long2ObjectEntrySet()) {
+            RainColumn c = e.getValue();
+            if (c.seenTick != tick || !c.active) {
+                continue;
+            }
+            int x = (int) (e.getLongKey() >> 32);
+            int z = (int) e.getLongKey();
+            StreakShape shape = TICK_SHAPES[kind(c.look, c.strength)];
+            GUSTS.bend(c, c.look, c.look.fallMps(c.strength), x + 0.5 + shape.x(cam.y), z + 0.5 + shape.z(cam.y), fx,
+                    fz);
         }
     }
 
@@ -515,14 +554,18 @@ public final class LocalRainRenderer {
             double px = x + 0.5;
             double pz = z + 0.5;
             StreakShape shape = FRAME_SHAPES[kind(c.look, c.strength)];
-            double mx = px + shape.x(camY) + jit.x(camY) - camX;
-            double mz = pz + shape.z(camY) + jit.z(camY) - camZ;
+            GustBend.Bend bend = c.bend;
+            bendAt(bend, camY, partialTick);
+            double mx = px + shape.x(camY) + jit.x(camY) + BEND[0] - camX;
+            double mz = pz + shape.z(camY) + jit.z(camY) + BEND[1] - camZ;
             double distance = Math.sqrt(mx * mx + mz * mz);
             if (distance > r) {
                 continue;
             }
+            // Sheets: denser and greyer where the gust blows harder.
+            double gust = GUSTS.deviation(mx + camX, mz + camZ);
             double s = c.strength;
-            double keep = 0.3 + 0.7 * Math.min(1, s * 1.5);
+            double keep = (0.3 + 0.7 * Math.min(1, s * 1.5)) * GustBend.density(gust);
             if (distance > NEAR) {
                 keep *= 0.5;
             }
@@ -549,6 +592,7 @@ public final class LocalRainRenderer {
             if (!snowPass) {
                 alpha *= RAIN_ALPHA;
             }
+            alpha = Math.min(1, alpha * (float) GustBend.opacity(gust));
             // Lit from its lower end, in the column it was traced to land in (2026-12-04): the jittered spot could be
             // inside the next column's block at a step or wall, where the light is 0 and the whole streak drew dark.
             boolean landing = lower <= c.ground + 0.5;
@@ -601,25 +645,22 @@ public final class LocalRainRenderer {
             // repeats every unit, so a whole number of units is taken off.
             double vBase = vOffset - Math.floor(vOffset) + Math.floor((lower + upper) * 0.125 * vScale) * 2;
             Tint tint = new Tint(red, green, blue, alpha, uSpan, vScale);
-            if (shape.straight()) {
-                segment(buffer, shape, jit, px, pz, lower, upper, camX, camY, camZ, quadX, quadZ, vBase, uOffset, tint,
-                        light);
-            } else {
-                double from = lower;
-                for (int j = 0; j < shape.nodes() && from < upper; j++) {
-                    double y = shape.nodeY(j);
-                    if (y <= from) {
-                        continue;
-                    }
-                    double to = Math.min(y, upper);
-                    segment(buffer, shape, jit, px, pz, from, to, camX, camY, camZ, quadX, quadZ, vBase, uOffset, tint,
-                            light);
-                    from = to;
+            // Straight pieces between the shape's nodes and the bend's.
+            double from = lower;
+            while (from < upper) {
+                double to = upper;
+                if (!shape.straight()) {
+                    to = Math.min(to, nextNode(from, shape.nodeY(0), shape.nodeY(shape.nodes() - 1)));
                 }
-                if (from < upper) {
-                    segment(buffer, shape, jit, px, pz, from, upper, camX, camY, camZ, quadX, quadZ, vBase, uOffset,
-                            tint, light);
+                if (bend != null) {
+                    to = Math.min(to, nextNode(from, bend.nodeY(0), bend.nodeY(GustBend.NODES - 1)));
                 }
+                if (to <= from + 1e-4) {
+                    to = Math.min(upper, from + StreakShape.STEP);
+                }
+                segment(buffer, shape, jit, bend, partialTick, px, pz, from, to, camX, camY, camZ, quadX, quadZ, vBase,
+                        uOffset, tint, light);
+                from = to;
             }
         }
         if (buffer == null) {
@@ -635,6 +676,26 @@ public final class LocalRainRenderer {
 
     /** A streak's colour and opacity, and how much of the texture it spans (u across, v per block down). */
     private record Tint(float r, float g, float b, float a, float uSpan, float vScale) {
+    }
+
+    /** The first node above {@code y} of nodes every {@link StreakShape#STEP} blocks from {@code first} to {@code last}. */
+    private static double nextNode(double y, double first, double last) {
+        if (y < first) {
+            return first;
+        }
+        if (y >= last) {
+            return Double.POSITIVE_INFINITY;
+        }
+        return first + (Math.floor((y - first) / StreakShape.STEP) + 1) * StreakShape.STEP;
+    }
+
+    /** The bend at height y into {@link #BEND} (none without one). */
+    private static void bendAt(GustBend.Bend bend, double y, float pt) {
+        if (bend == null) {
+            BEND[0] = BEND[1] = 0;
+        } else {
+            bend.at(y, pt, BEND);
+        }
     }
 
     /** Blocks a light sample is moved up to get out of a solid block. */
@@ -710,13 +771,15 @@ public final class LocalRainRenderer {
     }
 
     /** One straight piece of a streak, from world height {@code y0} up to {@code y1}. */
-    private static void segment(BufferBuilder buffer, StreakShape shape, Jitter jit, double px, double pz, double y0,
-                                double y1, double camX, double camY, double camZ, double quadX, double quadZ,
-                                double vBase, float uOffset, Tint tint, int light) {
-        double bx = px + shape.x(y0) + jit.x(y0) - camX;
-        double bz = pz + shape.z(y0) + jit.z(y0) - camZ;
-        double tx = px + shape.x(y1) + jit.x(y1) - camX;
-        double tz = pz + shape.z(y1) + jit.z(y1) - camZ;
+    private static void segment(BufferBuilder buffer, StreakShape shape, Jitter jit, GustBend.Bend bend, float pt,
+                                double px, double pz, double y0, double y1, double camX, double camY, double camZ,
+                                double quadX, double quadZ, double vBase, float uOffset, Tint tint, int light) {
+        bendAt(bend, y0, pt);
+        double bx = px + shape.x(y0) + jit.x(y0) + BEND[0] - camX;
+        double bz = pz + shape.z(y0) + jit.z(y0) + BEND[1] - camZ;
+        bendAt(bend, y1, pt);
+        double tx = px + shape.x(y1) + jit.x(y1) + BEND[0] - camX;
+        double tz = pz + shape.z(y1) + jit.z(y1) + BEND[1] - camZ;
         quad(buffer, bx, bz, y0 - camY, tx, tz, y1 - camY, quadX, quadZ, (float) (vBase - y1 * 0.25 * tint.vScale()),
                 (float) (vBase - y0 * 0.25 * tint.vScale()), uOffset, tint, light);
     }

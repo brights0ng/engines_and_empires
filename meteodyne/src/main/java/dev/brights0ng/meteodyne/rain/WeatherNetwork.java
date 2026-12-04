@@ -26,7 +26,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = Meteodyne.MODID)
 public final class WeatherNetwork {
 
-    private static final String VERSION = "5";
+    /** 6: the mean wind and the gusts' seed and strength (2026-12-04). */
+    private static final String VERSION = "6";
     private static final int INTERVAL = 20;
     /** The temperature grid: points per side and blocks between them (about 200 blocks across). */
     static final int GRID = 5;
@@ -55,10 +56,15 @@ public final class WeatherNetwork {
 
     /** The sync for a player at (x, z). */
     static WeatherSyncPayload build(ServerLevel level, double x, double z) {
-        WindColumn w = WindSources.column(level, x, z);
+        // The surface wind without gusts (the client draws them from the shared field), and the mean that carries them.
+        WindColumn forced = WindSources.override();
+        WindColumn w = forced != null ? forced : dev.brights0ng.meteodyne.sim.world.Atmosphere.withoutGusts(level, x, z);
         if (w == null) {
             w = WindColumn.CALM;
         }
+        double[] mean = forced != null ? new double[]{forced.surfaceX(), forced.surfaceZ()}
+                : dev.brights0ng.meteodyne.sim.world.Atmosphere.mean(level, x, z);
+        float gusts = forced != null ? 0 : (float) WeatherConfig.gustIntensity();
         double[] drift = LocalWeather.driftWind(level, x, z);
         int sea = level.getSeaLevel();
         int ox = Math.floorDiv((int) Math.floor(x), SPACING) * SPACING - (GRID / 2) * SPACING;
@@ -78,7 +84,8 @@ public final class WeatherNetwork {
                 (float) w.aloftX(), (float) w.aloftZ(), (float) drift[0], (float) drift[1], sea,
                 (float) WeatherConfig.heightCoolingScale(),
                 (float) WeatherConfig.maxHeightCooling(), ox, oz, SPACING, GRID, t, h, (float) nose[0], (float) nose[1],
-                LocalWeather.forced == null ? -1 : LocalWeather.forced.ordinal());
+                LocalWeather.forced == null ? -1 : LocalWeather.forced.ordinal(), (float) mean[0], (float) mean[1],
+                dev.brights0ng.meteodyne.sim.world.Atmosphere.gustSeed(level), gusts);
     }
 
     private WeatherNetwork() {

@@ -519,6 +519,17 @@ public final class WeatherConfig {
 
     static {
         BUILDER.pop();
+        BUILDER.comment("Gusts: patches of faster and slower wind carried along by the wind.").push("gusts");
+    }
+
+    public static final ModConfigSpec.DoubleValue GUST_INTENSITY = BUILDER
+            .comment("How gusty the wind is: the along-wind gusts' typical size over the mean wind speed (open land is",
+                    "about 0.15-0.25 in real life; 0.6 makes them easy to see). Ships feel them and rain leans and",
+                    "thickens with them; every client sees the same gusts. 0 turns gusts off.")
+            .defineInRange("gustIntensity", dev.brights0ng.meteodyne.wind.GustField.DEFAULT_INTENSITY, 0.0, 2.0);
+
+    static {
+        BUILDER.pop();
     }
 
     public static final ModConfigSpec SPEC = BUILDER.build();
@@ -758,6 +769,11 @@ public final class WeatherConfig {
 
     public static boolean cloudAudit() {
         return SPEC.isLoaded() && CLOUD_AUDIT.get();
+    }
+
+    /** How gusty the wind is ({@link dev.brights0ng.meteodyne.wind.GustField}); 0 is none. */
+    public static double gustIntensity() {
+        return SPEC.isLoaded() ? GUST_INTENSITY.get() : dev.brights0ng.meteodyne.wind.GustField.DEFAULT_INTENSITY;
     }
 
     /** The highest y the world's mountains reach (round 5 of the 8b follow-up). */

@@ -194,7 +194,7 @@ class RainModelTest {
         }
         t[12] = Float.NaN; // a missing value in the middle
         ClientWeather.State p = new ClientWeather.State(true, 0, 0, 0, 0, 0, 0, 63, 5, 30, 0, 0, 48, 5, t, null, 0, 0,
-                -1);
+                -1, 0, 0, 0, 0);
         assertEquals(1, ClientWeather.grid(p, 24, 0), 1e-9, "half way between two points");
         assertEquals(8, ClientWeather.grid(p, 5000, 0), 1e-9, "clamped to the grid's edge");
         assertEquals(6, ClientWeather.grid(p, 120, 96), 1e-9, "a missing point is left out");

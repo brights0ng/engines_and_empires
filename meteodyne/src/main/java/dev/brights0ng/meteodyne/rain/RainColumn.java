@@ -38,6 +38,8 @@ public final class RainColumn {
     public double prevTail = Double.POSITIVE_INFINITY;
     public long sampledTick = Long.MIN_VALUE;
     public long seenTick;
+    /** How gusts bend it ({@link GustBend}); null until worked out. */
+    public GustBend.Bend bend;
 
     /** A column seen for the first time: drawn as it is, no front. */
     public static RainColumn first(double strength, boolean snow, double ground, long tick) {

@@ -25,12 +25,16 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * @param noseMelt    the warm layer aloft at the player (phase 5a): its melt index ({@code WarmNose})
  * @param noseCold    and the depth of the cold layer under it, 0-1
  * @param forced      the debug override of what falls ({@code /meteodyne weather precip}): a {@link Precip} ordinal, -1 none
+ * @param meanX       the mean surface wind at the player (no storm outflow, no gusts), m/s: what carries gusts along
+ * @param gustSeed    the gusts' seed ({@code GustField})
+ * @param gustIntensity how gusty the wind is (0: none, e.g. with the wind overridden)
  */
 public record WeatherSyncPayload(boolean localized, float surfaceX, float surfaceZ, float aloftX, float aloftZ,
                                  float driftX, float driftZ,
                                  int seaLevel, float coolingScale, float maxCooling, int originX, int originZ,
                                  int spacing, int size, float[] temperatures, float[] humidities, float noseMelt,
-                                 float noseCold, int forced)
+                                 float noseCold, int forced, float meanX, float meanZ, long gustSeed,
+                                 float gustIntensity)
         implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<WeatherSyncPayload> TYPE = new CustomPacketPayload.Type<>(
@@ -61,6 +65,10 @@ public record WeatherSyncPayload(boolean localized, float surfaceX, float surfac
                 buf.writeFloat(p.noseMelt);
                 buf.writeFloat(p.noseCold);
                 buf.writeByte(p.forced);
+                buf.writeFloat(p.meanX);
+                buf.writeFloat(p.meanZ);
+                buf.writeLong(p.gustSeed);
+                buf.writeFloat(p.gustIntensity);
             },
             buf -> {
                 boolean localized = buf.readBoolean();
@@ -80,8 +88,11 @@ public record WeatherSyncPayload(boolean localized, float surfaceX, float surfac
                 }
                 float melt = buf.readFloat(), cold = buf.readFloat();
                 int forced = buf.readByte();
+                float mx = buf.readFloat(), mz = buf.readFloat();
+                long gustSeed = buf.readLong();
+                float gustIntensity = buf.readFloat();
                 return new WeatherSyncPayload(localized, sx, sz, ax, az, dx, dz, sea, scale, max, ox, oz, spacing, size,
-                        t, h, melt, cold, forced);
+                        t, h, melt, cold, forced, mx, mz, gustSeed, gustIntensity);
             });
 
     @Override
@@ -93,6 +104,6 @@ public record WeatherSyncPayload(boolean localized, float surfaceX, float surfac
     public ClientWeather.State toState() {
         return new ClientWeather.State(localized, surfaceX, surfaceZ, aloftX, aloftZ, driftX, driftZ, seaLevel,
                 coolingScale, maxCooling, originX, originZ, spacing, size, temperatures, humidities, noseMelt,
-                noseCold, forced);
+                noseCold, forced, meanX, meanZ, gustSeed, gustIntensity);
     }
 }
