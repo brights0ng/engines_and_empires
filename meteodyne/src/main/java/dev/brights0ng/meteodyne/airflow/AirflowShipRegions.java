@@ -1,3 +1,4 @@
+// Edited by Claude: ShipAir is HeatShips' (M9f).
 // Written by Claude (M9b). Edited by Claude: the readers' outside air and the region at a plot point; bodies aboard,
 // the near and far tiers (M9c). Edited by Claude: saved into its plot chunks and built from them; cleared when its ship
 // is removed; a big ship cut into tiles with EXCHANGE between them, grouped once per geometry (M9d). Edited by Claude:
@@ -21,7 +22,6 @@ import dev.brights0ng.greedyfluids.grid.CellGrid3D.Side;
 import dev.brights0ng.meteodyne.Meteodyne;
 import dev.brights0ng.meteodyne.climate.Temperature;
 import dev.brights0ng.meteodyne.heat.world.HeatShips;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.rain.WeatherConfig;
 import dev.brights0ng.meteodyne.ships.Ships;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -859,7 +859,7 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     }
 
     private double[] airNow(Hull h) {
-        HeatWorld.ShipAir air = HeatShips.get().shipAir(level, h.ship, List.of(), NEAR);
+        HeatShips.ShipAir air = HeatShips.get().shipAir(level, h.ship, List.of(), NEAR);
         double t = Temperature.at(level, BlockPos.containing(air.worldCentre()));
         double[] w = AirflowShipCells.capWind(air.windX(), air.windZ(), WeatherConfig.airflowShipWindCap());
         return new double[] {t, w[0], w[1]};

@@ -70,7 +70,7 @@ public final class AirflowShipRun {
             return AirflowView.build(regions);
         }
 
-        /** Stops the manager and the air thread; the engine back to AIRFLOW, a game-test server's (M9f). */
+        /** Stops the manager and the air thread; the air left on, as a game-test server runs it (M9f). */
         public void stop() {
             if (stopped) {
                 return;
@@ -81,13 +81,13 @@ public final class AirflowShipRun {
             if (opened) {
                 AirflowSections.close(regions.level());
             }
-            Airflow.useForTests(Airflow.Engine.AIRFLOW); // M9f: a game-test server's engine
+            Airflow.useForTests(true); // M9f: a game-test server runs the air
         }
     }
 
     /** Switches to AIRFLOW and starts a manager for {@code level} with no world tiles (no anchors). */
     public static Session start(ServerLevel level) {
-        Airflow.useForTests(Airflow.Engine.AIRFLOW);
+        Airflow.useForTests(true);
         AirflowRegions regions = new AirflowRegions(level);
         regions.anchors(l -> List.of());
         boolean opened = AirflowSections.get(level) == null;

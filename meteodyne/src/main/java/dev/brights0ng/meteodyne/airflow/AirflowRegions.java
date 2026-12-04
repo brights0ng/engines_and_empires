@@ -63,7 +63,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
  * The region manager (M7b b3, tiles since M7d d1): GreedyFluids regions on the fixed tile grid of the Overworld, on
- * the server thread, when the engine is {@link Airflow.Engine#AIRFLOW}.
+ * the server thread, when {@link Airflow#active}.
  * <ul>
  *   <li><b>Tiles:</b> {@link AirflowTiles}, 64×32×64 (Bright, 2026-11-15). Tiles never overlap, so every block
  *       belongs to at most one region and lookups go by tile.</li>

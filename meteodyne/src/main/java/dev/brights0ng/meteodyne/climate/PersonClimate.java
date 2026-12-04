@@ -1,3 +1,4 @@
+// Edited by Claude: the room is AIRFLOW's offset or none, LEGACY's fallback gone (M9f).
 // Edited by Claude: in airflow mode the room is airflow's offset; radiant warmth stays (GreedyFluids M7e).
 package dev.brights0ng.meteodyne.climate;
 
@@ -11,7 +12,6 @@ import dev.brights0ng.meteodyne.field.AtmosphereField;
 import dev.brights0ng.meteodyne.field.FieldEnv;
 import dev.brights0ng.meteodyne.field.Moisture;
 import dev.brights0ng.meteodyne.heat.world.HeatRadiant;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.rain.WeatherConfig;
 import dev.brights0ng.meteodyne.ships.Ships;
 import dev.brights0ng.meteodyne.sim.world.WeatherSim;
@@ -40,7 +40,7 @@ import net.minecraft.world.phys.Vec3;
  *       against the person's own motion, so walking into the wind or riding a fast ship feels windier.</li>
  *   <li><b>Humidity:</b> the atmosphere field's moisture against what the air could hold, so it follows fronts.</li>
  *   <li><b>Sun:</b> {@link SunWarmth}.</li>
- *   <li><b>Local heat</b> (8f-3): the heat simulation's room air around them ({@code HeatWorld.offsetAt}), which is
+ *   <li><b>Local heat</b> (8f-3): the heat simulation's room air around them ({@link AirflowTemperatures#offset}), which is
  *       the air the wind chill and heat index then work on, and the radiant warmth of sources in view
  *       ({@code HeatRadiant}). Aboard a ship (8f-5), the ship's rooms, and radiant warmth from the ship's sources
  *       and the world's (through its hull).</li>
@@ -119,18 +119,17 @@ public final class PersonClimate {
         double sun = SunWarmth.on(level, player);
         double room = 0;
         double radiant = 0;
-        HeatWorld heat = HeatWorld.of(level);
-        if (heat != null && WeatherConfig.heat().enabled()) {
+        if (WeatherConfig.heatEnabled()) {
             Vec3 body = at.add(0, BODY_MIDDLE, 0);
             // Where the body is in a ship's own grid, if it is aboard one (or the player is kept in its plot)
             boolean keptInPlot = Ships.get().inPlot(level, player.blockPosition());
             Vec3 plotBody = keptInPlot
                     ? player.position().add(0, BODY_MIDDLE, 0)
                     : Ships.get().plotPoint(level, body.x, body.y, body.z);
-            // In airflow mode the room is airflow's offset (M7e); aboard a ship, its region's at the body's plot point
-            // (edited by Claude, M9c)
+            // The room is airflow's offset (M7e); aboard a ship, its region's at the body's plot point (edited by
+            // Claude, M9c); none where it has none (M9f)
             double airflow = AirflowTemperatures.offset(level, plotBody != null ? plotBody : body);
-            room = Double.isNaN(airflow) ? heat.roomAt(keptInPlot ? plotBody : body) : airflow;
+            room = Double.isNaN(airflow) ? 0 : airflow;
             radiant = HeatRadiant.at(level, body, plotBody);
         }
         st.sample = new Sample(wind, humidity, sun, room, radiant, now);

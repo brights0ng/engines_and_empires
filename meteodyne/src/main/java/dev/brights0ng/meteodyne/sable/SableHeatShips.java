@@ -1,3 +1,4 @@
+// Edited by Claude: ShipAir is HeatShips' (M9f).
 // Edited by Claude: ships, plotBounds (a ship's air region, M9b); watchRemovals, plotChunks, gone (its saves, M9d).
 package dev.brights0ng.meteodyne.sable;
 
@@ -6,7 +7,6 @@ import java.util.List;
 import org.joml.Vector3d;
 
 import dev.brights0ng.meteodyne.heat.world.HeatShips;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.wind.WindSources;
 import dev.brights0ng.paradynelib.sable.ships.ShipCover;
 import dev.brights0ng.paradynelib.wind.Shelter;
@@ -200,7 +200,7 @@ final class SableHeatShips implements HeatShips {
     }
 
     @Override
-    public HeatWorld.ShipAir shipAir(ServerLevel level, Object handle, List<Vec3> people, double near) {
+    public HeatShips.ShipAir shipAir(ServerLevel level, Object handle, List<Vec3> people, double near) {
         SubLevel ship = (SubLevel) handle;
         WindParams wp = WindConfig.params();
         BoundingBox3ic pb = ship.getPlot().getBoundingBox();
@@ -251,6 +251,6 @@ final class SableHeatShips implements HeatShips {
                 break;
             }
         }
-        return new HeatWorld.ShipAir(new Vec3(world.x, world.y, world.z), local.x, local.z, roofed, isNear);
+        return new HeatShips.ShipAir(new Vec3(world.x, world.y, world.z), local.x, local.z, roofed, isNear);
     }
 }

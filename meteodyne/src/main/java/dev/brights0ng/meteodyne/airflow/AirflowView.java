@@ -26,7 +26,7 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 /**
- * Airflow's debug view ({@code /meteodyne airflow show}), the legacy heat view's look ({@code HeatView}) with the tiles'
+ * Airflow's debug view ({@code /meteodyne airflow show}), the legacy heat view's look with the tiles'
  * boundaries added (Bright, 2026-11-15). While a player has it on, the server sends them once a second every tile
  * within {@link #RANGE} blocks:
  * <ul>

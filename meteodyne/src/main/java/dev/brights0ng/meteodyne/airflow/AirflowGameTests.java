@@ -1,3 +1,4 @@
+// Edited by Claude: the engine switch is gone; [heat] enabled runs the air (M9f).
 // Written by Claude (GreedyFluids M7b); edited by Claude (b2: classifier, section cache and snapshot check; b3: a
 // region around an anchor; b4: a region around a player, the commands and recorder, the switch; M7d d1: tiles; d2:
 // saving and restoring; M7c: watts and hot walls from the heat tables; M7e: the speed limit; M7f: stone from the
@@ -95,10 +96,8 @@ public final class AirflowGameTests {
         double t = frame.temperature(4.5, 1.5, 4.5);
         helper.assertTrue(Math.abs(region.time() - 10) < 1e-9, "20 steps of 0.5 s should be 10 s, got " + region.time());
         helper.assertTrue(Double.isFinite(t) && t > 10, "the source's air should be warmer than the 10 C background, got " + t);
-        helper.assertTrue(WeatherConfig.HEAT_ENGINE.getDefault() == Airflow.Engine.AIRFLOW,
-                "the config's default engine should be AIRFLOW, got " + WeatherConfig.HEAT_ENGINE.getDefault());
-        helper.assertTrue(Airflow.engine() == Airflow.Engine.AIRFLOW, "a game-test server should run AIRFLOW (M9f), got "
-                + Airflow.engine());
+        helper.assertTrue(WeatherConfig.HEAT_ENABLED.getDefault(), "the config runs the air by default");
+        helper.assertTrue(Airflow.active(), "a game-test server should run the air (M9f)");
         helper.succeed();
     }
 
@@ -662,7 +661,7 @@ public final class AirflowGameTests {
 
     /**
      * M8a (Bright, 2026-11-16: a test covers the start game-test servers skip): what a server with
-     * {@code [heat] engine = AIRFLOW} does at start. The engine rule picks AIRFLOW, and since M9f a game-test server
+     * {@code [heat] enabled} does at start. The rule runs the air, and since M9f a game-test server
      * runs AIRFLOW too, with no manager of its own, so the manager is made here by what the real
      * {@code ServerStartedEvent} handler does on any other server ({@code startFor}), on the overworld, and ticked by the real
      * level-tick handler (nothing here ticks it); the real {@code ServerStoppingEvent} handler stops it and joins its
@@ -673,25 +672,23 @@ public final class AirflowGameTests {
     public static void airflowStartsWithTheServer(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         var server = level.getServer();
-        helper.assertTrue(Airflow.choose(false, Airflow.Engine.AIRFLOW) == Airflow.Engine.AIRFLOW
-                && Airflow.choose(false, Airflow.Engine.LEGACY) == Airflow.Engine.LEGACY,
-                "off a game-test server the configured engine runs");
-        helper.assertTrue(Airflow.choose(true, Airflow.Engine.AIRFLOW) == Airflow.Engine.AIRFLOW
-                && Airflow.choose(true, Airflow.Engine.LEGACY) == Airflow.Engine.AIRFLOW,
-                "a game-test server runs AIRFLOW whatever the config says (M9f)");
+        helper.assertTrue(Airflow.choose(false, true) && !Airflow.choose(false, false),
+                "off a game-test server the air runs as [heat] enabled says");
+        helper.assertTrue(Airflow.choose(true, true) && Airflow.choose(true, false),
+                "a game-test server runs the air whatever the config says (M9f)");
         helper.assertTrue(Airflow.active() && AirflowRegions.get() == null,
                 "this game-test server runs AIRFLOW and started without a manager of its own");
         helper.assertTrue(level == server.overworld(), "game tests run in the overworld");
         Vec3 anchor = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
         boolean opened = AirflowSections.get(level) == null;
-        Airflow.useForTests(Airflow.Engine.AIRFLOW);
+        Airflow.useForTests(true);
         AirflowRegions.onServerStarted(new net.neoforged.neoforge.event.server.ServerStartedEvent(server));
         helper.assertTrue(AirflowRegions.get() == null, "the handler makes no manager on a game-test server (M9f)");
         AirflowRegions.startFor(server);
         AirflowRegions regions = AirflowRegions.get();
         if (regions == null) {
-            Airflow.useForTests(Airflow.Engine.AIRFLOW);
-            helper.fail("the ServerStartedEvent handler made no manager under AIRFLOW");
+            Airflow.useForTests(true);
+            helper.fail("the ServerStartedEvent handler made no manager with the air on");
             return;
         }
         regions.anchors(l -> List.of(anchor));
@@ -712,7 +709,7 @@ public final class AirflowGameTests {
             }
             done[0] = true;
             AirflowRegions.onServerStopping(new net.neoforged.neoforge.event.server.ServerStoppingEvent(server));
-            Airflow.useForTests(Airflow.Engine.AIRFLOW);
+            Airflow.useForTests(true);
             for (long[] c : forced) {
                 level.setChunkForced((int) c[0], (int) c[1], false);
             }

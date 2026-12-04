@@ -11,7 +11,6 @@ import dev.brights0ng.meteodyne.climate.Climate;
 import dev.brights0ng.meteodyne.climate.MeteodyneTemperature;
 import dev.brights0ng.meteodyne.climate.Temperature;
 import dev.brights0ng.meteodyne.climate.UndergroundProbe;
-import dev.brights0ng.meteodyne.rain.WeatherConfig;
 import dev.brights0ng.meteodyne.sky.MeteodyneStorms;
 import dev.brights0ng.meteodyne.wind.WindSources;
 import dev.brights0ng.paradynelib.gametest.GameTestStructures;
@@ -136,11 +135,8 @@ public final class ProviderWiringGameTests {
         return s.dailyMean() - s.anomaly();
     }
 
-    // Edited by Claude: the room read through AIRFLOW's reader, LEGACY's being gone (M9f).
+    // Edited by Claude: the room read as MeteodyneTemperature reads it, AIRFLOW's offset or none (M9f).
     private static double room(ServerLevel level, Vec3 at) {
-        if (!WeatherConfig.heat().enabled()) {
-            return 0;
-        }
         double a = AirflowTemperatures.offset(level, at);
         return Double.isNaN(a) ? 0 : a;
     }

@@ -1,6 +1,7 @@
 // Written by Claude (GreedyFluids M7d, the debug view; Bright, 2026-11-15); edited by Claude (M8b b4: secondaries;
 // cells drawn only near the camera; M8b5a: coloured by the air's temperature on a fixed scale).
 // Edited by Claude: ships' regions drawn through the ship's pose (M9c).
+// Edited by Claude: the drawing helpers moved here from HeatViewClient, which went with LEGACY (M9f).
 package dev.brights0ng.meteodyne.airflow.client;
 
 import java.util.ArrayList;
@@ -12,7 +13,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import dev.brights0ng.meteodyne.airflow.AirflowView;
-import dev.brights0ng.meteodyne.heat.world.client.HeatViewClient;
 import dev.brights0ng.meteodyne.ships.Ships;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -29,15 +29,15 @@ import org.joml.Vector3d;
  *   <li><b>Tiles:</b> each tile's outline, coloured by state: green running, cyan running beside a player's tile (a
  *       secondary, M8b b4), grey running with no player in it (its grace period), yellow reading its sections or
  *       building, red failed.</li>
- *   <li><b>Air:</b> the legacy heat view's cubes coloured by the air's temperature on a fixed scale (M8b5a; Bright,
- *       2026-11-17: the colours match a thermometer's reading): {@link HeatViewClient#colour} of its difference from
+ *   <li><b>Air:</b> cubes coloured by the air's temperature on a fixed scale (M8b5a; Bright,
+ *       2026-11-17: the colours match a thermometer's reading): {@link #colour} of its difference from
  *       {@link #PIVOT}, pale at 15 C, yellow at 20, orange at 30, red at 45, magenta from 60, light blue at 10, dark
  *       blue from -5. Cells within 0.05 C of their background aren't sent. Drawn within {@link #CELL_RANGE} blocks of
  *       the camera (Bright,
  *       2026-11-17: whole tiles of cubes cost too much frame time), and a white arrow along the air's velocity there,
  *       0.4 blocks at 1 m/s or more, shorter below, none under 0.02 m/s.</li>
  *   <li><b>Ships (M9c):</b> a ship's region comes in its plot; its outline, cubes and arrows are carried through the
- *       ship's pose as drawn this frame (as {@link HeatViewClient} draws a ship's legacy regions), and it isn't drawn
+ *       ship's pose as drawn this frame, and it isn't drawn
  *       while the ship isn't known here.</li>
  * </ul>
  */
@@ -121,8 +121,8 @@ public final class AirflowViewClient {
                 if (x * x + y * y + z * z > r2) {
                     continue;
                 }
-                int rgb = HeatViewClient.colour(p.celsius(i) - PIVOT);
-                HeatViewClient.cube(quads, pose, x, y, z, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+                int rgb = colour(p.celsius(i) - PIVOT);
+                cube(quads, pose, x, y, z, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
             }
         }
         buffers.endBatch(RenderType.debugQuads());
@@ -150,7 +150,7 @@ public final class AirflowViewClient {
                     continue;
                 }
                 float length = ARROW * Math.min(1, speed / FULL_SPEED) / speed;
-                HeatViewClient.line(lines, pose, x, y, z, x + u * length, y + v * length, z + w * length);
+                line(lines, pose, x, y, z, x + u * length, y + v * length, z + w * length);
             }
         }
         java.util.Set<Integer> outlined = new java.util.HashSet<>();
@@ -211,6 +211,79 @@ public final class AirflowViewClient {
             lines.addVertex(pose, e[3], e[4], e[5]).setColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255)
                     .setNormal(pose, dx / len, dy / len, dz / len);
         }
+    }
+
+    // ---- the drawing helpers, moved here from the legacy view's client (HeatViewClient; written by Claude, shared by
+    // ChatGPT) when LEGACY was deleted (M9f) ----
+
+    /** Half the cube's size: 1 pixel. */
+    private static final float HALF = 1 / 16f;
+
+    /** The colour of an offset, 0xRRGGBB. */
+    public static int colour(float offset) {
+        if (offset >= 0) {
+            float[][] stops = {{0, 255, 250, 220}, {5, 255, 225, 0}, {15, 255, 140, 0}, {30, 225, 30, 30}, {45, 200, 0, 200}};
+            return ramp(stops, offset);
+        }
+        float[][] stops = {{0, 205, 230, 255}, {5, 110, 170, 255}, {20, 20, 50, 230}};
+        return ramp(stops, -offset);
+    }
+
+    private static int ramp(float[][] stops, float v) {
+        if (v <= stops[0][0]) {
+            return pack(stops[0]);
+        }
+        for (int i = 1; i < stops.length; i++) {
+            if (v <= stops[i][0]) {
+                float t = (v - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0]);
+                return pack(new float[]{0,
+                        stops[i - 1][1] + (stops[i][1] - stops[i - 1][1]) * t,
+                        stops[i - 1][2] + (stops[i][2] - stops[i - 1][2]) * t,
+                        stops[i - 1][3] + (stops[i][3] - stops[i - 1][3]) * t});
+            }
+        }
+        return pack(stops[stops.length - 1]);
+    }
+
+    private static int pack(float[] s) {
+        return (Math.round(s[1]) << 16) | (Math.round(s[2]) << 8) | Math.round(s[3]);
+    }
+
+    /** A cube 2 pixels across at (x, y, z), of colour (r, g, b). */
+    public static void cube(VertexConsumer q, PoseStack.Pose pose, float x, float y, float z, int r, int g, int b) {
+        float x0 = x - HALF, x1 = x + HALF, y0 = y - HALF, y1 = y + HALF, z0 = z - HALF, z1 = z + HALF;
+        quad(q, pose, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, r, g, b);
+        quad(q, pose, x0, y0, z1, x0, y1, z1, x1, y1, z1, x1, y0, z1, r, g, b);
+        quad(q, pose, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1, r, g, b);
+        quad(q, pose, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, r, g, b);
+        quad(q, pose, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, r, g, b);
+        quad(q, pose, x0, y0, z0, x0, y0, z1, x1, y0, z1, x1, y0, z0, r, g, b);
+    }
+
+    private static void quad(VertexConsumer q, PoseStack.Pose pose,
+                             float ax, float ay, float az, float bx, float by, float bz,
+                             float cx, float cy, float cz, float dx, float dy, float dz, int r, int g, int b) {
+        q.addVertex(pose, ax, ay, az).setColor(r, g, b, 255);
+        q.addVertex(pose, bx, by, bz).setColor(r, g, b, 255);
+        q.addVertex(pose, cx, cy, cz).setColor(r, g, b, 255);
+        q.addVertex(pose, dx, dy, dz).setColor(r, g, b, 255);
+    }
+
+    /** A light grey line from (x0, y0, z0) to (x1, y1, z1). */
+    public static void line(VertexConsumer lines, PoseStack.Pose pose,
+                             float x0, float y0, float z0, float x1, float y1, float z1) {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float dz = z1 - z0;
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 1e-4f) {
+            return;
+        }
+        dx /= len;
+        dy /= len;
+        dz /= len;
+        lines.addVertex(pose, x0, y0, z0).setColor(240, 240, 240, 255).setNormal(pose, dx, dy, dz);
+        lines.addVertex(pose, x1, y1, z1).setColor(240, 240, 240, 255).setNormal(pose, dx, dy, dz);
     }
 
     private AirflowViewClient() {
