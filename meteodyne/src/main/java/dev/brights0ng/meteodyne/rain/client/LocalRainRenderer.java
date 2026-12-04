@@ -549,9 +549,11 @@ public final class LocalRainRenderer {
             if (!snowPass) {
                 alpha *= RAIN_ALPHA;
             }
-            pos.set(Mth.floor(px + shape.x(lower) + jit.x(lower)), Mth.floor(lower),
-                    Mth.floor(pz + shape.z(lower) + jit.z(lower)));
-            int light = LevelRenderer.getLightColor(level, pos);
+            // Lit from its lower end, in the column it was traced to land in (2026-12-04): the jittered spot could be
+            // inside the next column's block at a step or wall, where the light is 0 and the whole streak drew dark.
+            boolean landing = lower <= c.ground + 0.5;
+            int light = streakLight(level, pos, landing ? c.x : px + shape.x(lower), lower,
+                    landing ? c.z : pz + shape.z(lower));
             // The scroll: how far the texture has fallen, in texture units. Worked out in double from the tick
             // count wrapped to a whole number of texture repeats (a float game time loses the partial tick), so it
             // moves smoothly and never jumps.
@@ -633,6 +635,21 @@ public final class LocalRainRenderer {
 
     /** A streak's colour and opacity, and how much of the texture it spans (u across, v per block down). */
     private record Tint(float r, float g, float b, float a, float uSpan, float vScale) {
+    }
+
+    /** Blocks a light sample is moved up to get out of a solid block. */
+    static final int LIGHT_CLIMB = 4;
+
+    /**
+     * The packed light for a streak from (x, y, z): moved up out of any solid block (a sample inside one reads 0, and
+     * the streak drew as if in deep shadow).
+     */
+    private static int streakLight(ClientLevel level, BlockPos.MutableBlockPos pos, double x, double y, double z) {
+        pos.set(Mth.floor(x), Mth.floor(y), Mth.floor(z));
+        for (int i = 0; i < LIGHT_CLIMB && level.getBlockState(pos).isSolidRender(level, pos); i++) {
+            pos.move(Direction.UP);
+        }
+        return LevelRenderer.getLightColor(level, pos);
     }
 
     /**
