@@ -1,4 +1,4 @@
-<!-- Written by Claude; moved by Gemini; edited by Claude (M9 close: the season jump and the flaky game tests). -->
+<!-- Written by Claude; moved by Gemini; edited by Claude (M9 close: the season jump, ship wind shelter and the flaky game tests). -->
 # Known issues
 
 Problems we know about and have not fixed, with the workaround. Add a line when you find one; remove it when it is fixed.
@@ -17,6 +17,13 @@ Problems we know about and have not fixed, with the workaround. Add a line when 
   unaffected, and the climatology run refreshes every normal itself. Fix when needed: refresh all normals
   (`WeatherSim.refreshAllNormals`) whenever the season is overridden. Found in M9f f3 (the flight game test read
   across it; its read was fixed). Left for now (Bright, 2026-12-04).
+- **A ship flying low past blocks loses its own headwind.** `SableHeatShips.shipAir` scales the whole apparent wind
+  (the weather wind less the ship's velocity) by `Shelter.exposure` from world blocks within `sideReach` of the ship,
+  as LEGACY did. A moored ship in a hangar is sheltered as it should be, but a ship moving past a cliff, a dock or
+  through a tunnel loses the wind of its own motion too, so its open rooms read as calm. Physically only the weather's
+  part is sheltered. Fix when needed: scale the weather wind by the exposure, then subtract the ship's velocity. Found
+  in M9e (a test ship at ground level in the game-test arena read 0.001 m/s at cruise). Left for now (Bright,
+  2026-12-04).
 
 ## Game tests
 
@@ -27,4 +34,4 @@ Problems we know about and have not fixed, with the workaround. Add a line when 
   roughSleeperStaysPut..., unreachableBedSkipped..., offEmpireCitizenTeleportsBack..., bedPoiReleasedOnDeath...,
   autoHomeSeedMigrates..., homeScanChecksVolume.... `loggingInDoesNotRefillEmptyGroups` fails on a null netty
   channel (a mock player with no connection). Rerun the failing server alone to confirm before chasing one. Seen
-  through M9 (2026-12). Left for now (Bright, 2026-12-04).
+  through M9 (2026-12). Not Meteodyne's; left for now (M9 close, 2026-12-04).
