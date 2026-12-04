@@ -241,6 +241,14 @@ public final class CloudWispRenderer {
         CLOUDS.clear();
     }
 
+    /**
+     * The wisp texture, made if need be, or null if it can't be (ground fog borrows its soft haze, the left half: u
+     * 0-0.5).
+     */
+    public static ResourceLocation texture() {
+        return ensureTexture() ? textureId : null;
+    }
+
     /** The light's colours and strength now, as the cloud shader has them (CloudColours with rain's dimming). */
     private record ClientLevelColours(double[] sky, double[] sun, CloudLight light) {
         static ClientLevelColours now() {

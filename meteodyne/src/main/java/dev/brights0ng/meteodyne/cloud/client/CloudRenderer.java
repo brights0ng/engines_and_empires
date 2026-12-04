@@ -111,6 +111,11 @@ public final class CloudRenderer {
             if (active(level) && shaders) {
                 drawAll(level, event, camera, time, partial);
             }
+            if (!shaders) {
+                // Ground fog's sprites (fog pass 2), over water and glass too.
+                dev.brights0ng.meteodyne.fog.client.GroundFogRenderer.render(level, event.getModelViewMatrix(),
+                        event.getProjectionMatrix(), camera, time);
+            }
             CloudOutlines.render(camera, time);
         }
     }

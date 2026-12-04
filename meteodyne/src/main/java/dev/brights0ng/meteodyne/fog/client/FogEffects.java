@@ -61,6 +61,13 @@ public final class FogEffects {
     private static double exposure;
     /** The base of the cloud over the camera (the top of the rain band), eased. */
     private static double base = CloudScale.MIN_BASE_Y;
+    /** Ground fog (fog pass 2, from the server): density 0-1 and top world y, eased. */
+    private static double groundDensity;
+    private static double groundTop = Double.NEGATIVE_INFINITY;
+    /** Seconds over which ground fog eases toward each sync. */
+    static final double GROUND_EASE_SECONDS = 15;
+    /** Blocks below the ground fog's top over which the camera's fog fades in. */
+    static final double GROUND_EDGE = 3;
 
     /** The cloud around the camera this frame, or null; and what the frame was. */
     private static CloudInterior.Inside inside;
@@ -96,10 +103,25 @@ public final class FogEffects {
         }
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
         double ext = airExtinction(partial);
-        if (!(ext > 0)) {
+        double ground = groundExtinction();
+        if (!(ext > 0) && !(ground > 0)) {
             return null;
         }
-        return new FogModel.Band[] {new FogModel.Band(ext, GROUND, base), FogModel.Band.NONE};
+        return new FogModel.Band[] {ext > 0 ? new FogModel.Band(ext, GROUND, base) : FogModel.Band.NONE,
+                ground > 0 ? new FogModel.Band(ground, GROUND, groundTop) : FogModel.Band.NONE};
+    }
+
+    /** Ground fog's extinction (the thin layer under its top), per block; 0 without it. */
+    public static double groundExtinction() {
+        if (!FogTuning.enabled || !(groundDensity > 0.01) || !Double.isFinite(groundTop)) {
+            return 0;
+        }
+        return FogModel.extinctionFor(dev.brights0ng.meteodyne.cloud.sim.GroundFog.visibility(groundDensity));
+    }
+
+    /** Ground fog now: {density 0-1, top world y}. */
+    public static double[] ground() {
+        return new double[]{groundDensity, groundTop};
     }
 
     /** How far a ray to the sky counts through the fog, blocks: as far as the clouds are drawn. */
@@ -129,6 +151,19 @@ public final class FogEffects {
     /** The air's extinction at the camera, as if out in the open. */
     public static double extinction(float partial) {
         Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        double air = stormExtinction(partial);
+        double ground = groundExtinction();
+        if (ground > 0) {
+            // Camera-only (Bright, 2026-12-04): inside the fog the terrain all round is fogged by it.
+            double t = Math.max(0, Math.min(1, (groundTop - cam.y) / GROUND_EDGE));
+            air += ground * t * t * (3 - 2 * t);
+        }
+        return air;
+    }
+
+    /** The rain, snow and storm haze's share of the extinction at the camera (what tints the fog stormy). */
+    private static double stormExtinction(float partial) {
+        Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         return cam.y < base ? airExtinction(partial) : 0;
     }
 
@@ -140,7 +175,8 @@ public final class FogEffects {
         if (!FogTuning.enabled) {
             return 0;
         }
-        return FogTuning.tint(extinction(partial));
+        // Ground fog keeps the sky's own fog colour (a pale morning grey), not the storm's.
+        return FogTuning.tint(stormExtinction(partial));
     }
 
     /**
@@ -214,6 +250,19 @@ public final class FogEffects {
         exposure += (open - exposure) * a;
         snow += ((snowing ? 1 : 0) - snow) * a;
         base += (baseTarget - base) * a;
+        // Ground fog from the server's sync, eased (its top jumps when the low ground under the player changes).
+        double[] g = dev.brights0ng.meteodyne.rain.ClientWeather.groundFog();
+        double ga = 1 - Math.exp(-1 / (GROUND_EASE_SECONDS * 20));
+        if (g[0] > 0.01 && Double.isFinite(g[1])) {
+            groundTop = Double.isFinite(groundTop) ? groundTop + (g[1] - groundTop) * ga : g[1];
+        }
+        groundDensity += (Math.max(0, g[0]) - groundDensity) * ga;
+        if (groundDensity < 0.005) {
+            groundDensity = 0;
+            if (!(g[0] > 0.01)) {
+                groundTop = Double.NEGATIVE_INFINITY;
+            }
+        }
     }
 
     /** The base of the cloud {@code here}'s rain falls from, or NaN. */
@@ -234,6 +283,8 @@ public final class FogEffects {
         exposure = 0;
         snow = 0;
         base = CloudScale.MIN_BASE_Y;
+        groundDensity = 0;
+        groundTop = Double.NEGATIVE_INFINITY;
         inside = null;
         frameTick = Long.MIN_VALUE;
     }

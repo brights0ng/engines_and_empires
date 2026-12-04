@@ -61,9 +61,15 @@ public class CloudSimTest {
         }
     }
 
-    /** Saturated, stable night air: a stratus deck everywhere. */
+    /**
+     * Saturated, stable night air the field is wringing water out of: a stratus deck everywhere. (Fog pass 2: calm
+     * humid nights alone make ground fog now, not a stratus deck, so the deck comes from the cooled moist air.)
+     */
     static World foggyNight() {
-        return new World(CloudDiagnosticsTest.air(10, 1.0, -2, 0), CloudDiagnosticsTest.NIGHT, 0);
+        CloudDiagnostics.Air a = CloudDiagnosticsTest.air(10, 1.0, -2, 0);
+        return new World(new CloudDiagnostics.Air(a.t(), a.a(), a.q(), 2.5, a.base(), a.humidity(), a.surface(),
+                a.elevation(), a.slopeX(), a.slopeZ(), a.windSX(), a.windSZ(), a.windAX(), a.windAZ(),
+                a.heightCorrection()), CloudDiagnosticsTest.NIGHT, 0);
     }
 
     static final List<CloudSim.Anchor> PLAYER = List.of(new CloudSim.Anchor(0, 0));
@@ -74,9 +80,10 @@ public class CloudSimTest {
         World world = foggyNight();
         CloudSim.Report r = sim.pass(1000, PLAYER, world, CloudSim.Settings.DEFAULT, new SplittableRandom(1));
         System.out.println("warm start: " + r);
-        assertTrue(r.spawnedLayer() > 20, "a deck across the player's range: " + r);
+        // A 60% deck (cooled moist air) since fog pass 2; the night stratus made a fuller one (>20).
+        assertTrue(r.spawnedLayer() > 12, "a deck across the player's range: " + r);
         long stratus = sim.clouds().stream().filter(c -> c.type == CloudType.STRATUS).count();
-        assertTrue(stratus > 20);
+        assertTrue(stratus > 12);
         // Already formed, not forming in front of the player.
         for (SimCloud c : sim.clouds()) {
             assertEquals(1, c.phase(1000).growth(), 1e-9, c.type.id);
@@ -118,7 +125,7 @@ public class CloudSimTest {
         assertEquals(0, sample.phase(4000).decay(), 1e-9, "and not fading");
         sim.setNatural(true);
         CloudSim.Report r = sim.pass(4040, PLAYER, world, CloudSim.Settings.DEFAULT, new SplittableRandom(9));
-        assertTrue(r.spawnedLayer() > 20, "the sky fills again at once: " + r);
+        assertTrue(r.spawnedLayer() > 12, "the sky fills again at once: " + r);
     }
 
     /** Bright, 2026-10-07: no fair-weather congestus (or storms); common where a weather system drives them. */

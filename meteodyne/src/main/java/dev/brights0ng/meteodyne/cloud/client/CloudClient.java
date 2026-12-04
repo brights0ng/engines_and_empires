@@ -65,6 +65,7 @@ public final class CloudClient {
         if (event.getLevel().isClientSide()) {
             CloudMeshes.clear();
             CloudWispRenderer.clear();
+            dev.brights0ng.meteodyne.fog.client.GroundFogRenderer.clear();
             CloudVeilRenderer.clear();
             dev.brights0ng.meteodyne.cloud.sim.CloudSyncClient.clear();
             dev.brights0ng.meteodyne.rain.LocalWeather.clearClient();
