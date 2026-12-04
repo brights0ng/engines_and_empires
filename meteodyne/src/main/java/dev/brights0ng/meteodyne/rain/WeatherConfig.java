@@ -530,6 +530,17 @@ public final class WeatherConfig {
 
     static {
         BUILDER.pop();
+        BUILDER.comment("Ground fog: radiation and valley fog on calm, clear, humid nights.").push("fog");
+    }
+
+    public static final ModConfigSpec.DoubleValue GROUND_FOG_FREQUENCY = BUILDER
+            .comment("How often ground fog forms against real life: 1.0 is realistic, 2.0 about twice as often, and so",
+                    "on (it lowers the humidity fog needs). 0 turns ground fog off. Forecasts follow it.")
+            .defineInRange("groundFogFrequency", dev.brights0ng.meteodyne.cloud.sim.GroundFog.DEFAULT_FREQUENCY, 0.0,
+                    10.0);
+
+    static {
+        BUILDER.pop();
     }
 
     public static final ModConfigSpec SPEC = BUILDER.build();
@@ -774,6 +785,12 @@ public final class WeatherConfig {
     /** How gusty the wind is ({@link dev.brights0ng.meteodyne.wind.GustField}); 0 is none. */
     public static double gustIntensity() {
         return SPEC.isLoaded() ? GUST_INTENSITY.get() : dev.brights0ng.meteodyne.wind.GustField.DEFAULT_INTENSITY;
+    }
+
+    /** How often ground fog forms against real life ({@link dev.brights0ng.meteodyne.cloud.sim.GroundFog}). */
+    public static double groundFogFrequency() {
+        return SPEC.isLoaded() ? GROUND_FOG_FREQUENCY.get()
+                : dev.brights0ng.meteodyne.cloud.sim.GroundFog.DEFAULT_FREQUENCY;
     }
 
     /** The highest y the world's mountains reach (round 5 of the 8b follow-up). */

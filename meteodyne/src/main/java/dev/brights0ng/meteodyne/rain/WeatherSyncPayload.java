@@ -28,13 +28,15 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * @param meanX       the mean surface wind at the player (no storm outflow, no gusts), m/s: what carries gusts along
  * @param gustSeed    the gusts' seed ({@code GustField})
  * @param gustIntensity how gusty the wind is (0: none, e.g. with the wind overridden)
+ * @param fogDensity  ground fog at the player (fog pass 2), 0 none to 1 thickest ({@code GroundFog})
+ * @param fogTop      the top of that fog, world y
  */
 public record WeatherSyncPayload(boolean localized, float surfaceX, float surfaceZ, float aloftX, float aloftZ,
                                  float driftX, float driftZ,
                                  int seaLevel, float coolingScale, float maxCooling, int originX, int originZ,
                                  int spacing, int size, float[] temperatures, float[] humidities, float noseMelt,
                                  float noseCold, int forced, float meanX, float meanZ, long gustSeed,
-                                 float gustIntensity)
+                                 float gustIntensity, float fogDensity, float fogTop)
         implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<WeatherSyncPayload> TYPE = new CustomPacketPayload.Type<>(
@@ -69,6 +71,8 @@ public record WeatherSyncPayload(boolean localized, float surfaceX, float surfac
                 buf.writeFloat(p.meanZ);
                 buf.writeLong(p.gustSeed);
                 buf.writeFloat(p.gustIntensity);
+                buf.writeFloat(p.fogDensity);
+                buf.writeFloat(p.fogTop);
             },
             buf -> {
                 boolean localized = buf.readBoolean();
@@ -91,8 +95,9 @@ public record WeatherSyncPayload(boolean localized, float surfaceX, float surfac
                 float mx = buf.readFloat(), mz = buf.readFloat();
                 long gustSeed = buf.readLong();
                 float gustIntensity = buf.readFloat();
+                float fogDensity = buf.readFloat(), fogTop = buf.readFloat();
                 return new WeatherSyncPayload(localized, sx, sz, ax, az, dx, dz, sea, scale, max, ox, oz, spacing, size,
-                        t, h, melt, cold, forced, mx, mz, gustSeed, gustIntensity);
+                        t, h, melt, cold, forced, mx, mz, gustSeed, gustIntensity, fogDensity, fogTop);
             });
 
     @Override
@@ -104,6 +109,6 @@ public record WeatherSyncPayload(boolean localized, float surfaceX, float surfac
     public ClientWeather.State toState() {
         return new ClientWeather.State(localized, surfaceX, surfaceZ, aloftX, aloftZ, driftX, driftZ, seaLevel,
                 coolingScale, maxCooling, originX, originZ, spacing, size, temperatures, humidities, noseMelt,
-                noseCold, forced, meanX, meanZ, gustSeed, gustIntensity);
+                noseCold, forced, meanX, meanZ, gustSeed, gustIntensity, fogDensity, fogTop);
     }
 }

@@ -26,8 +26,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = Meteodyne.MODID)
 public final class WeatherNetwork {
 
-    /** 6: the mean wind and the gusts' seed and strength (2026-12-04). */
-    private static final String VERSION = "6";
+    /** 6: the mean wind and the gusts' seed and strength (2026-12-04). 7: ground fog (fog pass 2). */
+    private static final String VERSION = "7";
     private static final int INTERVAL = 20;
     /** The temperature grid: points per side and blocks between them (about 200 blocks across). */
     static final int GRID = 5;
@@ -80,12 +80,33 @@ public final class WeatherNetwork {
         }
         var sim = dev.brights0ng.meteodyne.sim.world.WeatherSim.of(level);
         double[] nose = sim == null ? new double[]{0, 0} : sim.warmNose(x, z);
+        double[] fog = groundFog(level, sim, x, z);
         return new WeatherSyncPayload(WeatherConfig.localized(), (float) w.surfaceX(), (float) w.surfaceZ(),
                 (float) w.aloftX(), (float) w.aloftZ(), (float) drift[0], (float) drift[1], sea,
                 (float) WeatherConfig.heightCoolingScale(),
                 (float) WeatherConfig.maxHeightCooling(), ox, oz, SPACING, GRID, t, h, (float) nose[0], (float) nose[1],
                 LocalWeather.forced == null ? -1 : LocalWeather.forced.ordinal(), (float) mean[0], (float) mean[1],
-                dev.brights0ng.meteodyne.sim.world.Atmosphere.gustSeed(level), gusts);
+                dev.brights0ng.meteodyne.sim.world.Atmosphere.gustSeed(level), gusts, (float) fog[0], (float) fog[1]);
+    }
+
+    /**
+     * Ground fog at (x, z) (fog pass 2): {density, top world y}. The top is the low ground around plus the fog's
+     * depth, so hills above it stand clear; {0, -inf} without fog or a simulation.
+     */
+    public static double[] groundFog(ServerLevel level, dev.brights0ng.meteodyne.sim.world.WeatherSim sim, double x,
+                              double z) {
+        if (sim == null || !WeatherConfig.localized()) {
+            return new double[]{0, Double.NEGATIVE_INFINITY};
+        }
+        var need = dev.brights0ng.meteodyne.sim.world.CloudWorld.need(level, x, z);
+        if (need == null || !need.fog().any()) {
+            return new double[]{0, Double.NEGATIVE_INFINITY};
+        }
+        double low = sim.field().lowGround(x, z);
+        double ground = Double.isFinite(low) ? level.getSeaLevel() + low
+                : level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                (int) Math.floor(x), (int) Math.floor(z));
+        return new double[]{need.fog().density(), ground + need.fog().depth()};
     }
 
     private WeatherNetwork() {

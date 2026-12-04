@@ -50,6 +50,8 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
  *       strike, cloud: an in-cloud flash, which hits a ship or flier inside the cloud if one is in reach).</li>
  *   <li>{@code /meteodyne weather sky}: the storm's shade where you stand (cover, gloom overhead and around, darkness) and
  *       the gameplay light it makes there.</li>
+ *   <li>{@code /meteodyne weather fog}: the ground fog where you stand (fog pass 2): how thick, how deep, its top, the
+ *       hollow it sits in, and the frequency setting.</li>
  * </ul>
  * The weather lives in the Overworld, so these always read the Overworld (at your x and z if you are elsewhere).
  */
@@ -61,6 +63,7 @@ public final class WeatherCommand {
         LiteralArgumentBuilder<CommandSourceStack> weather = Commands.literal("weather")
                 .executes(context -> sample(context.getSource()))
                 .then(Commands.literal("season").executes(context -> season(context.getSource())))
+                .then(Commands.literal("fog").executes(context -> fog(context.getSource())))
                 .then(Commands.literal("map").executes(context -> map(context.getSource())))
                 .then(Commands.literal("systems").executes(context -> systems(context.getSource())))
                 .then(Commands.literal("spawn")
@@ -513,6 +516,29 @@ public final class WeatherCommand {
             line(source, String.format(Locale.ROOT, "Midsummer is %.0f%% through the year, midwinter %.0f%%; now %.1f%%.",
                     100 * ClimateCurves.MIDSUMMER, 100 * (ClimateCurves.MIDSUMMER + 0.5), 100 * year));
         }
+        return 1;
+    }
+
+    private static int fog(CommandSourceStack source) {
+        ServerLevel level = source.getServer().overworld();
+        WeatherSim sim = WeatherSim.of(level);
+        double x = source.getPosition().x;
+        double z = source.getPosition().z;
+        var need = dev.brights0ng.meteodyne.sim.world.CloudWorld.need(level, x, z);
+        if (sim == null || need == null) {
+            source.sendFailure(Component.literal("No weather simulation."));
+            return 0;
+        }
+        var fog = need.fog();
+        double[] synced = dev.brights0ng.meteodyne.rain.WeatherNetwork.groundFog(level, sim, x, z);
+        source.sendSuccess(() -> Component.literal(fog.any()
+                ? String.format(Locale.ROOT, "Ground fog: %.0f%% thick (visibility %.0f blocks), %.0f blocks deep, "
+                        + "top at y %.0f.", 100 * fog.density(), fog.visibility(), fog.depth(), synced[1])
+                : "No ground fog here."), false);
+        line(source, String.format(Locale.ROOT, "Ground humidity %.0f%%, hollow %.0f blocks below the ground around, "
+                        + "low ground y %.0f. Sinking (high) %.0f%%. Frequency %.1f.", 100 * need.rh(),
+                sim.field().hollow(x, z), level.getSeaLevel() + sim.field().lowGround(x, z), 100 * need.subsidence(),
+                dev.brights0ng.meteodyne.cloud.sim.GroundFog.frequency()));
         return 1;
     }
 

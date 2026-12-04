@@ -86,10 +86,21 @@ public final class CloudDiagnostics {
      *                  (8b follow-up round 4); NaN when unknown
      * @param climb     how far that air climbs from the upwind cell to here, in real metres ({@link #metresPerBlock});
      *                  negative going down, NaN when unknown (round 5)
+     * @param hollow    how far the ground here lies below the ground around it, blocks, 0 or more (fog pass 2:
+     *                  valleys fog first); 0 when unknown
      */
     public record Air(double t, double a, double q, double p, double base, double humidity, int surface,
                       double elevation, double slopeX, double slopeZ, double windSX, double windSZ, double windAX,
-                      double windAZ, double heightCorrection, double fetch, double upwindQ, double climb) {
+                      double windAZ, double heightCorrection, double fetch, double upwindQ, double climb,
+                      double hollow) {
+
+        /** Without the hollow. */
+        public Air(double t, double a, double q, double p, double base, double humidity, int surface,
+                   double elevation, double slopeX, double slopeZ, double windSX, double windSZ, double windAX,
+                   double windAZ, double heightCorrection, double fetch, double upwindQ, double climb) {
+            this(t, a, q, p, base, humidity, surface, elevation, slopeX, slopeZ, windSX, windSZ, windAX, windAZ,
+                    heightCorrection, fetch, upwindQ, climb, 0);
+        }
 
         /** Without the climb. */
         public Air(double t, double a, double q, double p, double base, double humidity, int surface,
@@ -188,11 +199,25 @@ public final class CloudDiagnostics {
      * @param water      precipitable water in the air, mm
      * @param source     per layer type, what put it there (for the audit and debug output)
      * @param heapSource what drives the heap clouds here
+     * @param fog        ground fog here (fog pass 2), {@link GroundFog#NONE} for none
      */
     public record Need(double[] layer, double[] baseHint, CloudType heapType, double heapCover, double lclMetres,
                        double rh, double instability, double heating, double warmAhead, double frontal, String front,
                        double orographic, double convergence, double subsidence, double wrung, double water,
-                       String[] source, String heapSource) {
+                       String[] source, String heapSource, GroundFog.Fog fog) {
+
+        public Need {
+            fog = fog == null ? GroundFog.NONE : fog;
+        }
+
+        /** Without ground fog. */
+        public Need(double[] layer, double[] baseHint, CloudType heapType, double heapCover, double lclMetres,
+                    double rh, double instability, double heating, double warmAhead, double frontal, String front,
+                    double orographic, double convergence, double subsidence, double wrung, double water,
+                    String[] source, String heapSource) {
+            this(layer, baseHint, heapType, heapCover, lclMetres, rh, instability, heating, warmAhead, frontal, front,
+                    orographic, convergence, subsidence, wrung, water, source, heapSource, GroundFog.NONE);
+        }
 
         /** Without the audit's extras (tests). */
         public Need(double[] layer, double[] baseHint, CloudType heapType, double heapCover, double lclMetres,
@@ -228,6 +253,9 @@ public final class CloudDiagnostics {
         /** One line for debug output. */
         public String describe() {
             StringBuilder sb = new StringBuilder();
+            if (fog.any()) {
+                sb.append(String.format(Locale.ROOT, " fog %.0f%% %.0fb", 100 * fog.density(), fog.depth()));
+            }
             for (CloudType t : CloudType.values()) {
                 if (layer[t.ordinal()] > 0.05) {
                     sb.append(String.format(Locale.ROOT, " %s %.0f%%", t.id, 100 * layer[t.ordinal()]));
@@ -555,11 +583,11 @@ public final class CloudDiagnostics {
                 ? LATENT * SimMath.smooth((air.q() - 28) / 20)
                 : LATENT * SimMath.smooth((air.q() - 22) / 16) * SimMath.smooth((rh - 0.65) / 0.15);
         double excess = effective - air.a() - NORMAL_LAPSE + lead + latent;
-        double calm = 1 - SimMath.smooth((Math.hypot(air.windSX(), air.windSZ()) - 3) / 4);
-        if (excess < 0) {
-            b.reason = "stable humid air";
-            b.raise(CloudType.STRATUS, calm * SimMath.smooth((rhNow - 0.98) / 0.08));
-        }
+        // Calm humid nights make ground fog now (fog pass 2, 2026-12-04, Bright: it replaces the night stratus that
+        // used to sit at the bottom of the low deck), not cloud.
+        GroundFog.Fog fog = water ? GroundFog.NONE
+                : GroundFog.of(rhNow, rh, Math.hypot(air.windSX(), air.windSZ()), overcast, excess,
+                Double.isFinite(air.hollow()) ? air.hollow() : 0, s, ClimateCurves.solar(dayTime), subsidence);
         if (water && air.t() > air.base() + 2) {
             // Warm, moist air over cooler water: sea fog and stratus.
             b.reason = "warm air over cool water";
@@ -650,7 +678,8 @@ public final class CloudDiagnostics {
         double rhOut = Math.max(rh, rhLift);
         double lclOut = Math.min(lcl, Math.max(0, 2500 * (1 - Math.min(1, rhLift))));
         return new Need(layer, hint, heapType, SimMath.clamp01(heapCover), lclOut, Math.min(1, rhOut), instability, sunHeating,
-                warmAhead, frontal, front, orographic, convergence, subsidence, wrung, air.q(), b.source, heapSource);
+                warmAhead, frontal, front, orographic, convergence, subsidence, wrung, air.q(), b.source, heapSource,
+                fog);
     }
 
     /** Layer cover being built up, and what put each type there. */

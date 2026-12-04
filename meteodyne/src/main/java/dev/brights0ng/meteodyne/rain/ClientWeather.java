@@ -28,7 +28,17 @@ public final class ClientWeather {
                         double driftZ, int seaLevel, double coolingScale, double maxCooling, int originX, int originZ,
                         int spacing, int size, float[] temperatures, float[] humidities, double noseMelt,
                         double noseCold, int forced, double meanX, double meanZ, long gustSeed,
-                        double gustIntensity) {
+                        double gustIntensity, double fogDensity, double fogTop) {
+
+        /** Without ground fog. */
+        public State(boolean localized, double surfaceX, double surfaceZ, double aloftX, double aloftZ,
+                     double driftX, double driftZ, int seaLevel, double coolingScale, double maxCooling, int originX,
+                     int originZ, int spacing, int size, float[] temperatures, float[] humidities, double noseMelt,
+                     double noseCold, int forced, double meanX, double meanZ, long gustSeed, double gustIntensity) {
+            this(localized, surfaceX, surfaceZ, aloftX, aloftZ, driftX, driftZ, seaLevel, coolingScale, maxCooling,
+                    originX, originZ, spacing, size, temperatures, humidities, noseMelt, noseCold, forced, meanX, meanZ,
+                    gustSeed, gustIntensity, 0, Double.NEGATIVE_INFINITY);
+        }
     }
 
     private static volatile State last;
@@ -181,6 +191,15 @@ public final class ClientWeather {
     public static Precip forced() {
         State p = last;
         return p == null || p.forced() < 0 || p.forced() >= Precip.values().length ? null : Precip.values()[p.forced()];
+    }
+
+    /**
+     * Ground fog around the player as the server last sent it (fog pass 2): {density 0-1, top world y}; no fog before
+     * the first sync.
+     */
+    public static double[] groundFog() {
+        State p = last;
+        return p == null ? new double[]{0, Double.NEGATIVE_INFINITY} : new double[]{p.fogDensity(), p.fogTop()};
     }
 
     private ClientWeather() {

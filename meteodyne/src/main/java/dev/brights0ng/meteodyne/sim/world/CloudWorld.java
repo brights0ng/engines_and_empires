@@ -106,6 +106,7 @@ public final class CloudWorld {
     public static CloudSim.Env env(ServerLevel level, WeatherSim sim) {
         // The mountain height for lifted air (round 5), for this pass and for forecasts run off the server thread.
         CloudDiagnostics.setMountainPeakY(WeatherConfig.mountainPeakY());
+        dev.brights0ng.meteodyne.cloud.sim.GroundFog.setFrequency(WeatherConfig.groundFogFrequency());
         AtmosphereField field = sim.field();
         PressureField.Snapshot snapshot = sim.snapshot();
         CloudDiagnostics.Systems systems = CloudDiagnostics.Systems.of(sim.systems());
@@ -135,7 +136,8 @@ public final class CloudWorld {
                         : blocks * CloudDiagnostics.metresPerBlock(CloudDiagnostics.mountainPeakY(), sea);
                 return new CloudDiagnostics.Air(c[0], c[1], c[2], c[3], c[4], c[5], (int) c[6], c[7], slope[0], slope[1],
                         wind[0], wind[1], wind[2], wind[3], Temperature.heightCorrection(sea, sea + c[7]),
-                        field.upwindWarmth(x, z, wind[0], wind[1], c[0]), up == null ? Double.NaN : up[2], climb);
+                        field.upwindWarmth(x, z, wind[0], wind[1], c[0]), up == null ? Double.NaN : up[2], climb,
+                        field.hollow(x, z));
             }
 
             @Override

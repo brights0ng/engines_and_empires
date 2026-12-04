@@ -50,7 +50,9 @@ public record Forecast(Product product, double x, double z, long issued, long da
         HAIL("hail"),
         BLIZZARD("blizzard conditions"),
         FREEZING_RAIN("freezing rain"),
-        GALE("gales");
+        GALE("gales"),
+        /** Ground fog (fog pass 2). */
+        FOG("fog");
 
         public final String words;
 

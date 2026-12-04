@@ -63,13 +63,21 @@ public final class ForecastChance {
      * @param melt          the warm layer aloft's melt index ({@code WarmNose}; 7d re-decides the kind at a spot's
      *                      corrected temperature with it)
      * @param coldDepth     the cold layer's depth under it, 0-1
+     * @param fog           ground fog's density, 0-1 (fog pass 2)
      */
     public record Point(double cover, double layerWet, double layerStrength, double heapWet, double heapStrength,
-                        boolean thunder, boolean hail, Precip kind, double groundT, double melt, double coldDepth) {
+                        boolean thunder, boolean hail, Precip kind, double groundT, double melt, double coldDepth,
+                        double fog) {
+
+        public Point(double cover, double layerWet, double layerStrength, double heapWet, double heapStrength,
+                     boolean thunder, boolean hail, Precip kind, double groundT, double melt, double coldDepth) {
+            this(cover, layerWet, layerStrength, heapWet, heapStrength, thunder, hail, kind, groundT, melt, coldDepth,
+                    0);
+        }
 
         public Point(double cover, double layerWet, double layerStrength, double heapWet, double heapStrength,
                      boolean thunder, boolean hail, Precip kind, double groundT) {
-            this(cover, layerWet, layerStrength, heapWet, heapStrength, thunder, hail, kind, groundT, 0, 0);
+            this(cover, layerWet, layerStrength, heapWet, heapStrength, thunder, hail, kind, groundT, 0, 0, 0);
         }
 
         /** This reading at a ground temperature {@code offset} C warmer (colder if negative), its kind decided anew. */
@@ -79,7 +87,7 @@ public final class ForecastChance {
             }
             double t = groundT + offset;
             return new Point(cover, layerWet, layerStrength, heapWet, heapStrength, thunder, hail,
-                    Precip.decide(t, melt, coldDepth), t, melt, coldDepth);
+                    Precip.decide(t, melt, coldDepth), t, melt, coldDepth, fog);
         }
 
         public double wet() {
@@ -148,7 +156,7 @@ public final class ForecastChance {
         double cover = 1 - (1 - low) * (1 - mid) * (1 - 0.6 * high) * (1 - heapCover);
         Precip kind = Precip.decide(groundT, melt, coldDepth);
         return new Point(clamp01(cover), 1 - layerDry, layerStrength, heapWet, heapStrength, thunder, hail, kind,
-                groundT, melt, coldDepth);
+                groundT, melt, coldDepth, need.fog().density());
     }
 
     /** Everything seen over one period or day, gathered step by step. */
@@ -173,10 +181,13 @@ public final class ForecastChance {
         private final Map<Precip, Double> kinds = new EnumMap<>(Precip.class);
         private double hailWeight;
         private boolean blizzard;
+        /** Per spot, the thickest ground fog seen (fog pass 2). */
+        private final double[] fogMax;
 
         public Bucket(int spots) {
             this.spots = spots;
             this.layerMax = new double[spots];
+            this.fogMax = new double[spots];
             this.heapDry = new double[spots];
             this.thunderDry = new double[spots];
             this.started = new boolean[spots];
@@ -196,6 +207,7 @@ public final class ForecastChance {
                 cover += p.cover();
                 t += p.groundT();
                 layerMax[i] = Math.max(layerMax[i], p.layerWet());
+                fogMax[i] = Math.max(fogMax[i], p.fog());
                 double weight = started[i] ? hours / HEAP_RENEW_HOURS : 1;
                 heapDry[i] *= Math.pow(1 - p.heapWet(), weight);
                 if (p.thunder()) {
@@ -294,10 +306,29 @@ public final class ForecastChance {
             if (gust >= GALE_GUST || windMax >= GALE_WIND) {
                 events.add(Forecast.Event.GALE);
             }
+            if (fogShare() >= FOG_SHARE) {
+                events.add(Forecast.Event.FOG);
+            }
             return new Forecast.Outlook(label, start, end, tMin, tMax, steps == 0 ? 0 : coverSum / steps, chance, kind,
                     intensity, mean, from, gust, pressureStart, pressureEnd, thunder, events);
         }
+
+        /** The share of the region's spots that saw real fog during the period, 0-1. */
+        public double fogShare() {
+            int n = 0;
+            for (int i = 0; i < spots; i++) {
+                if (fogMax[i] >= FOG_DENSITY) {
+                    n++;
+                }
+            }
+            return spots == 0 ? 0 : (double) n / spots;
+        }
     }
+
+    /** Ground fog this thick (visibility about 125 blocks) counts as fog in a forecast. */
+    static final double FOG_DENSITY = 0.4;
+    /** Fog over this share of a region's spots is called out. */
+    static final double FOG_SHARE = 0.25;
 
     /**
      * The compass bearing a wind blowing toward (wx, wz) comes from, degrees clockwise from north (Minecraft's -z is

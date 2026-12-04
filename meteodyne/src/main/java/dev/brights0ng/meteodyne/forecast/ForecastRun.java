@@ -352,7 +352,8 @@ public final class ForecastRun {
                 : blocks * CloudDiagnostics.metresPerBlock(CloudDiagnostics.mountainPeakY(), s.seaLevel());
         return new CloudDiagnostics.Air(c[0], c[1], c[2], c[3], c[4], c[5], (int) c[6], c[7], slope[0], slope[1],
                 wind[0], wind[1], wind[2], wind[3], env.heightCorrection(c[7]),
-                field.upwindWarmth(x, z, wind[0], wind[1], c[0]), up == null ? Double.NaN : up[2], climb);
+                field.upwindWarmth(x, z, wind[0], wind[1], c[0]), up == null ? Double.NaN : up[2], climb,
+                field.hollow(x, z));
     }
 
     /** The field's environment at simulation time {@code t}, built purely from the forecast's own state. */

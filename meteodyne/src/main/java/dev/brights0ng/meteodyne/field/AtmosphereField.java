@@ -523,6 +523,49 @@ public final class AtmosphereField {
         return Float.isNaN(e) ? Double.NaN : e;
     }
 
+    /** How far around a spot the ground it sits below is read, blocks (fog pass 2). */
+    static final double HOLLOW_REACH = 3 * FINE_STEP;
+
+    /**
+     * How far the ground at (x, z) lies below the ground around it, blocks (fog pass 2: valleys fog first): the mean
+     * fine terrain on a ring {@link #HOLLOW_REACH} out less the ground here, 0 or more; 0 where the fine terrain isn't
+     * known yet.
+     */
+    public double hollow(double x, double z) {
+        double here = fineElevation(x, z);
+        if (Double.isNaN(here)) {
+            return 0;
+        }
+        double sum = 0;
+        int n = 0;
+        for (int a = 0; a < 8; a++) {
+            double ang = a * Math.PI / 4;
+            double e = fineElevation(x + Math.cos(ang) * HOLLOW_REACH, z + Math.sin(ang) * HOLLOW_REACH);
+            if (!Double.isNaN(e)) {
+                sum += e;
+                n++;
+            }
+        }
+        return n < 4 ? 0 : Math.max(0, sum / n - here);
+    }
+
+    /**
+     * The low ground fog settles on around (x, z), blocks above sea level (fog pass 2): the lowest fine terrain within
+     * one fine step; NaN where unknown.
+     */
+    public double lowGround(double x, double z) {
+        double low = Double.NaN;
+        for (int k = -1; k <= 1; k++) {
+            for (int i = -1; i <= 1; i++) {
+                double e = fineElevation(x + i * FINE_STEP, z + k * FINE_STEP);
+                if (!Double.isNaN(e) && !(e >= low)) {
+                    low = e;
+                }
+            }
+        }
+        return low;
+    }
+
     /**
      * How far air the surface wind ({@code wx}, {@code wz}, m/s) brings to (x, z) has climbed, blocks (8b follow-up
      * round 6, Bright: read the climb from the actual terrain): the ground here less the lowest ground along the wind's
