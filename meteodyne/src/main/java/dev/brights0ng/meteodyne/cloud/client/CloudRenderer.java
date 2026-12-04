@@ -85,6 +85,9 @@ public final class CloudRenderer {
             event.registerShader(new ShaderInstance(event.getResourceProvider(),
                     Meteodyne.id("sky_fog"),
                     DefaultVertexFormat.POSITION), SkyFogRenderer::setShader);
+            event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                    Meteodyne.id("ground_fog"),
+                    DefaultVertexFormat.POSITION), dev.brights0ng.meteodyne.fog.client.GroundFogPass::setShader);
         } catch (IOException e) {
             Meteodyne.LOGGER.error("Fog: couldn't load the sky fog shader", e);
         }
@@ -112,7 +115,9 @@ public final class CloudRenderer {
                 drawAll(level, event, camera, time, partial);
             }
             if (!shaders) {
-                // Ground fog's sprites (fog pass 2), over water and glass too.
+                // Ground fog (fog pass 2) by depth, then its sprites, over water and glass too.
+                dev.brights0ng.meteodyne.fog.client.GroundFogPass.apply(level, event.getCamera(),
+                        event.getModelViewMatrix(), event.getProjectionMatrix());
                 dev.brights0ng.meteodyne.fog.client.GroundFogRenderer.render(level, event.getModelViewMatrix(),
                         event.getProjectionMatrix(), camera, time);
             }

@@ -85,6 +85,7 @@ public final class GroundFogRenderer {
         Vector3f left = cam.getLeftVector();
         Vector3f up = cam.getUpVector();
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        FogEffects.GroundLight light = FogEffects.groundLight(level, partial);
         BufferBuilder bb = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,
                 DefaultVertexFormat.POSITION_TEX_COLOR);
         int count = 0;
@@ -103,7 +104,7 @@ public final class GroundFogRenderer {
                     vz = (-left.z() * s + up.z() * c) * size;
             float a = (float) Math.min(1, alpha);
             // Ground fog's own colour along this line of sight (warm only toward a low sun), not the sky's.
-            float[] col = FogEffects.groundColour(level, partial, d.x, d.y, d.z);
+            float[] col = FogEffects.groundColour(light, d.x, d.y, d.z);
             float r = col[0], g = col[1], b = col[2];
             vertex(bb, d.x - ux - vx, d.y - uy - vy, d.z - uz - vz, 0f, 1f, r, g, b, a);
             vertex(bb, d.x + ux - vx, d.y + uy - vy, d.z + uz - vz, 0.5f, 1f, r, g, b, a);
