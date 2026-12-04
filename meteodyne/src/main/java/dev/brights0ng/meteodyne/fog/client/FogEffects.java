@@ -257,11 +257,10 @@ public final class FogEffects {
             groundTop = Double.isFinite(groundTop) ? groundTop + (g[1] - groundTop) * ga : g[1];
         }
         groundDensity += (Math.max(0, g[0]) - groundDensity) * ga;
-        if (groundDensity < 0.005) {
+        // Snap to none only once the fog is going (a first step toward fog is itself below this).
+        if (!(g[0] > 0.01) && groundDensity < 0.005) {
             groundDensity = 0;
-            if (!(g[0] > 0.01)) {
-                groundTop = Double.NEGATIVE_INFINITY;
-            }
+            groundTop = Double.NEGATIVE_INFINITY;
         }
     }
 
