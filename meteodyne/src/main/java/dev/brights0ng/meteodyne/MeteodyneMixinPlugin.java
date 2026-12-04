@@ -5,7 +5,7 @@ import dev.brights0ng.paradynelib.MixinGate;
 
 /**
  * Meteodyne's mixin config plugin (split step 1b: one mixin config per mod). Its mixins target vanilla, so they always
- * apply.
+ * apply, except the Sodium fog include (fog overhaul, 2026-12-04), only with Sodium loaded.
  */
 public final class MeteodyneMixinPlugin extends GatedMixinPlugin {
 
@@ -15,6 +15,7 @@ public final class MeteodyneMixinPlugin extends GatedMixinPlugin {
 
     /** Which mixins need which mod. Kept apart from the plugin so unit tests can read it without Mixin's classes. */
     public static final class Gates {
-        public static final MixinGate GATE = MixinGate.NONE;
+        public static final MixinGate GATE = new MixinGate(java.util.Map.of(
+                "client.SodiumShaderLoaderMixin", "sodium"));
     }
 }

@@ -1,6 +1,7 @@
 #version 150
 
 #moj_import <fog.glsl>
+#moj_import <meteodyne:air_fog.glsl>
 
 // Colour (2026-10-07, sunrise and sunset; 2026-10-07 evening, live direction): a vertex's red is the sky's light on
 // it, its green the most of the sun's (or moon's) light it can take, its blue how much of that light gets through the
@@ -21,9 +22,10 @@
 // in FlashRadii. A flash lights the cloud around it: brightly within its radius, a faint halo over twice that. The
 // glow is added after the distance fog and only partly fogged, so a storm on the horizon still flickers at night.
 //
-// Storm fog (2026-10-09, Bright: the fog obscures clouds too, as a column so the cloud straight overhead stays in
-// view): StormFog = (start, end, height weight), StormFogColor the fog's colour, from the terrain's storm fog this
-// frame (FogEffects.cloudFog); end 0 = none. Distance is across the ground, with height counting only by its weight.
+// The air's fog (overhaul 2026-12-04, Bright: clouds were far too visible through fog): each fragment fades into the
+// fog colour by what gets through the rain, snow and haze along its line of sight (air_fog.glsl, FogEffects.bands),
+// so a cloud overhead shows through light rain and not through heavy, and the horizon goes first. This replaces the
+// 2026-10-09 storm fog, which counted only the storm's haze and faked the overhead column with a height weight.
 
 uniform vec4 ColorModulator;
 uniform vec4 FogColor;
@@ -41,8 +43,6 @@ uniform vec4 FlashB;
 uniform vec4 FlashC;
 uniform vec4 FlashD;
 uniform vec4 FlashRadii;
-uniform vec3 StormFog;
-uniform vec3 StormFogColor;
 
 in vec4 vertexColor;
 in vec3 vertexNormal;
@@ -91,12 +91,8 @@ void main() {
     color.rgb = min(color.rgb, vec3(1.0));
     color.rgb = mix(color.rgb, vec3(1.0, 1.0, 1.05), clamp(Flash, 0.0, 1.0) * 0.8);
     fragColor = linear_fog(color, vertexDistance, CloudFogStart, CloudFogEnd, vec4(FogColor.rgb, 1.0));
-    float storm = 0.0;
-    if (StormFog.y > 0.0) {
-        float d = length(vec2(length(viewVector.xz), viewVector.y * StormFog.z));
-        storm = clamp((d - StormFog.x) / max(StormFog.y - StormFog.x, 1.0), 0.0, 1.0);
-        fragColor.rgb = mix(fragColor.rgb, StormFogColor, storm);
-    }
+    float storm = 1.0 - meteodyne_air_transmittance(viewVector);
+    fragColor.rgb = mix(fragColor.rgb, FogColor.rgb, storm);
     float glow = glowOf(FlashA, FlashRadii.x) + glowOf(FlashB, FlashRadii.y) + glowOf(FlashC, FlashRadii.z)
             + glowOf(FlashD, FlashRadii.w);
     if (glow > 0.0) {

@@ -2,15 +2,23 @@ package dev.brights0ng.meteodyne.fog.client;
 
 import com.mojang.blaze3d.shaders.FogShape;
 
+import dev.brights0ng.meteodyne.cloud.CloudScale;
+import dev.brights0ng.meteodyne.cloud.client.CloudConfig;
 import dev.brights0ng.meteodyne.cloud.client.CloudInterior;
 import dev.brights0ng.meteodyne.cloud.client.CloudRenderer;
+import dev.brights0ng.meteodyne.compat.iris.IrisCompat;
+import dev.brights0ng.meteodyne.fog.FogModel;
 import dev.brights0ng.meteodyne.fog.FogTuning;
 import dev.brights0ng.meteodyne.rain.LocalWeather;
+import dev.brights0ng.meteodyne.rain.RainModel;
 import dev.brights0ng.meteodyne.sky.client.ClientStorm;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.FogRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
@@ -20,28 +28,30 @@ import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 /**
- * The pack's fog (Bright, 2026-10-04; storm rework 2026-10-09, phase 6d; visual only). Two effects, the thicker one
- * winning:
+ * The pack's fog (Bright, 2026-10-04; storm rework 2026-10-09; overhaul 2026-12-04; visual only).
  *
  * <ul>
  *   <li><b>Inside a cloud</b> ({@link CloudInterior}): on the moment the camera enters a drawn cloud voxel, off the
- *       moment it leaves. Visibility by cloud type ({@link FogTuning#cloudVisibility}), as a sphere (up and down too),
- *       in the cloud's own grey lit by the sky. The sky (sun, moon, stars) is hidden ({@code LevelRendererSkyMixin}),
- *       and the cloud renderer fades the cloud's own faces into the fog ({@link CloudRenderer}).</li>
- *   <li><b>Storm and rain fog</b> outdoors: one extinction ({@link FogTuning#extinction}) from the rain or snow
- *       falling on the camera and the storm's darkness overhead and around ({@link ClientStorm}). The fog's distance,
- *       where it starts, and how far the fog and sky turn to the storm's colour all follow that one number, so the fog
- *       thickens smoothly as a storm darkens and its rain arrives, with no steps. Its colour is the rain's neutral
- *       grey, darker and slightly blue-grey as the storm darkens (Bright, 2026-10-09). How open the camera is to the
- *       sky (its sky light, eased) scales the fog, so a house in a storm isn't full of it; the sky's tint doesn't, so
- *       the storm outside a window still looks stormy. The cloud renderer doesn't follow this fog: the storm overhead
- *       stays visible.</li>
+ *       moment it leaves. Visibility by cloud type ({@link FogTuning#cloudVisibility}), as a sphere, in the cloud's own
+ *       grey lit by the sky; the sky is hidden. Unchanged by the overhaul.</li>
+ *   <li><b>The air's fog</b> (overhaul, 2026-12-04, Bright: realistic and gradual, replacing vanilla's abrupt fog):
+ *       {@link FogModel} bands, for now one, from the ground to the base of the cloud overhead, holding the rain or
+ *       snow falling on the camera and the storm's haze ({@link FogTuning#extinction}). Terrain and entities get
+ *       exponential fog by the extinction at the camera ({@code fog.glsl}, vanilla's and Sodium's, told by a negative
+ *       fog start), scaled by how open the camera is to the sky, with a soft fade at the render edge even in clear
+ *       air. Clouds ({@link #bands}), the sky ({@code SkyFogRenderer}) and wisps fade by what gets through along their
+ *       own line of sight, so a cloud overhead shows through light rain and not through heavy, and the sky fades with
+ *       the clouds in front of it.</li>
  * </ul>
  *
- * <p>Both listeners run last ({@link EventPriority#LOWEST}, even for events already cancelled) and only ever tighten
- * the fog, so the game's own (water, blindness) still wins where it is thicker.
+ * <p>With an Iris shader pack the pack draws the terrain's fog: the fog values stay plain (linear, start 0), the sky
+ * pass is off. Water, lava, blindness and darkness keep the game's own fog. The colour rules are unchanged: a dark
+ * blue-grey in rain and storms, pale grey in snow, the sky turning to it by {@link #skyTint}.
  */
 public final class FogEffects {
+
+    /** The bottom of the air's band: below anything. */
+    private static final double GROUND = -1.0e4;
 
     /** The rain or snow falling on the camera (strength 0-1), eased. */
     private static double rain;
@@ -49,6 +59,8 @@ public final class FogEffects {
     private static double snow;
     /** How open the camera is to the sky (its sky light / 15), eased. */
     private static double exposure;
+    /** The base of the cloud over the camera (the top of the rain band), eased. */
+    private static double base = CloudScale.MIN_BASE_Y;
 
     /** The cloud around the camera this frame, or null; and what the frame was. */
     private static CloudInterior.Inside inside;
@@ -75,34 +87,49 @@ public final class FogEffects {
     }
 
     /**
-     * The storm fog the clouds should be hidden by this frame, as {start, end, height weight}, or null when there is
-     * none (Bright, 2026-10-09: the fog obscures clouds too, as a column, so the cloud straight overhead stays in
-     * view; then: only the storm's fog, not rain or snow or the game's own). It is the storm haze alone
-     * ({@link FogTuning#extinction} with nothing falling), against the clouds' draw distance, outdoors or not.
-     * Distance is measured mostly across the ground; height counts {@link FogTuning#cloudFogHeightWeight}. Inside a
-     * cloud the in-cloud fog does this already.
+     * The air's fog bands now (outdoors or not: what is seen through a window is out there), or null when the pack's
+     * fog is off, the camera is inside a cloud (the in-cloud fog does it) or there is no fog.
      */
-    public static float[] cloudFog() {
+    public static FogModel.Band[] bands() {
         if (!FogTuning.enabled || inside != null) {
             return null;
         }
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
-        double ext = FogTuning.extinction(0, 0, ClientStorm.darkness(partial));
-        double far = dev.brights0ng.meteodyne.cloud.client.CloudConfig.drawDistance();
-        if (ext * far < 1e-3) {
+        double ext = airExtinction(partial);
+        if (!(ext > 0)) {
             return null;
         }
-        double end = Math.min(far, FogTuning.visibility(ext, far));
-        double w = FogTuning.tint(ext);
-        // The start slides from where the clouds' own distance fog starts (0.45 of the way) toward the storm fog's.
-        double clearStart = 0.45 * end;
-        double start = clearStart + (end * FogTuning.rainFogStart - clearStart) * w;
-        return new float[] {(float) start, (float) end, (float) FogTuning.cloudFogHeightWeight};
+        return new FogModel.Band[] {new FogModel.Band(ext, GROUND, base), FogModel.Band.NONE};
     }
 
-    /** The air's extinction at the camera, as if out in the open (rain, snow and the storm's haze). */
-    public static double extinction(float partial) {
+    /** How far a ray to the sky counts through the fog, blocks: as far as the clouds are drawn. */
+    public static float skyPath() {
+        return (float) (FogTuning.skyPathLength > 0 ? FogTuning.skyPathLength : CloudConfig.drawDistance());
+    }
+
+    /**
+     * Sets {@code air_fog.glsl}'s uniforms on {@code shader} ({@link #bands}, the camera's height, {@link #skyPath}):
+     * no fog when there are no bands.
+     */
+    public static void uploadAirFog(net.minecraft.client.renderer.ShaderInstance shader, double cameraY) {
+        FogModel.Band[] b = bands();
+        FogModel.Band a = b == null ? FogModel.Band.NONE : b[0];
+        FogModel.Band c = b == null ? FogModel.Band.NONE : b[1];
+        shader.safeGetUniform("FogBandA").set((float) a.extinction(), (float) a.bottom(), (float) a.top(), 0f);
+        shader.safeGetUniform("FogBandB").set((float) c.extinction(), (float) c.bottom(), (float) c.top(), 0f);
+        shader.safeGetUniform("CameraY").set((float) cameraY);
+        shader.safeGetUniform("FogPath").set(skyPath());
+    }
+
+    /** The air's extinction in the rain band, as if out in the open (rain, snow and the storm's haze). */
+    private static double airExtinction(float partial) {
         return FogTuning.extinction(rain, snow, ClientStorm.darkness(partial));
+    }
+
+    /** The air's extinction at the camera, as if out in the open. */
+    public static double extinction(float partial) {
+        Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        return cam.y < base ? airExtinction(partial) : 0;
     }
 
     /**
@@ -146,6 +173,11 @@ public final class FogEffects {
         return colour.add(c.subtract(colour).scale(k));
     }
 
+    /** Whether the terrain fog is the overhaul's exponential one (not with a shader pack, which draws its own). */
+    public static boolean exponential() {
+        return FogTuning.enabled && !IrisCompat.packInUse();
+    }
+
     // ---- per tick: the rain at the camera ------------------------------------------------------------------------
 
     private static void onClientTick(ClientTickEvent.Post event) {
@@ -159,14 +191,20 @@ public final class FogEffects {
         BlockPos at = BlockPos.containing(cam);
         double target;
         boolean snowing;
+        double baseTarget = base;
         if (LocalWeather.enabled(level)) {
             LocalWeather.Here here = LocalWeather.at(level, cam.x, cam.y, cam.z);
             target = here.falling() ? here.strength() : 0;
             snowing = here.snow();
+            double b = baseOf(level, here);
+            if (Double.isFinite(b)) {
+                baseTarget = b;
+            }
         } else {
             // The pack's rain model is off: follow the game's own rain.
             target = level.isRaining() ? level.getRainLevel(1f) : 0;
             snowing = level.getBiome(at).value().coldEnoughToSnow(at);
+            baseTarget = Math.max(CloudScale.MIN_BASE_Y, cam.y + 64);
         }
         // Sky light rather than a yes/no "can see the sky": under an overhang or in a doorway the fog is partial.
         double open = level.getBrightness(LightLayer.SKY, at) / 15.0;
@@ -175,12 +213,27 @@ public final class FogEffects {
         rain += (target - rain) * a;
         exposure += (open - exposure) * a;
         snow += ((snowing ? 1 : 0) - snow) * a;
+        base += (baseTarget - base) * a;
+    }
+
+    /** The base of the cloud {@code here}'s rain falls from, or NaN. */
+    private static double baseOf(ClientLevel level, LocalWeather.Here here) {
+        if (here.region() == null) {
+            return Double.NaN;
+        }
+        for (RainModel.Cloud c : LocalWeather.clouds(level)) {
+            if (here.region().equals(c.region())) {
+                return c.baseY();
+            }
+        }
+        return Double.NaN;
     }
 
     private static void reset() {
         rain = 0;
         exposure = 0;
         snow = 0;
+        base = CloudScale.MIN_BASE_Y;
         inside = null;
         frameTick = Long.MIN_VALUE;
     }
@@ -249,21 +302,48 @@ public final class FogEffects {
             event.setCanceled(true);
             return;
         }
-        // One continuous extinction, scaled by how open the camera is: the fog's end comes in smoothly from the game's
-        // own as it rises, and its start slides from the game's start (most of the way out) toward the storm fog's
-        // (right at you, by default) by the same amount the colour turns, so the fog thickens from the camera outward
-        // rather than standing as a wall.
+        if (blinded(event.getCamera()) || !overworldFog()) {
+            return;
+        }
+        // The extinction at the camera, scaled by how open it is: a house in a storm isn't full of fog.
         double ext = extinction((float) event.getPartialTick()) * exposure;
+        if (exponential()) {
+            if (event.getMode() == FogRenderer.FogMode.FOG_SKY) {
+                // The sky is fogged per direction by the sky pass (SkyFogRenderer), as the clouds are.
+                return;
+            }
+            double end = FogModel.fogEnd(ext, far);
+            event.setFarPlaneDistance((float) end);
+            event.setNearPlaneDistance(FogModel.encodeStart(ext));
+            event.setCanceled(true);
+            return;
+        }
+        // A shader pack: plain fog values, start at the camera once the fog matters.
         if (ext * far < 1e-3) {
             return;
         }
-        double end = Math.min(far, FogTuning.visibility(ext, far));
+        double end = Math.min(far, FogModel.visibilityFor(ext));
         double w = FogTuning.tint(ext);
         double gameStart = Math.min(near, far) / far * end;
-        double stormStart = end * FogTuning.rainFogStart;
         event.setFarPlaneDistance((float) end);
-        event.setNearPlaneDistance((float) Math.min(near, gameStart + (stormStart - gameStart) * w));
+        event.setNearPlaneDistance((float) Math.min(near, gameStart * (1 - w)));
         event.setCanceled(true);
+    }
+
+    /** Whether blindness or darkness has the camera: the game's own fog for those. */
+    private static boolean blinded(Camera camera) {
+        return camera.getEntity() instanceof LivingEntity le
+                && (le.hasEffect(MobEffects.BLINDNESS) || le.hasEffect(MobEffects.DARKNESS));
+    }
+
+    /**
+     * Whether the fog is the Overworld's plain air (where the pack's weather lives): not another dimension's own fog
+     * (the Nether's, the End's) or a boss's world fog.
+     */
+    private static boolean overworldFog() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level != null && net.minecraft.world.level.Level.OVERWORLD.equals(mc.level.dimension())
+                && !mc.gui.getBossOverlay().shouldCreateWorldFog();
     }
 
     private static double clamp(double v) {

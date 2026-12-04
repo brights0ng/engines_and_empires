@@ -190,17 +190,26 @@ public final class CloudConfig {
                     "toward this as it forms or erodes.")
             .defineInRange("cloud.wispVisibility", 48.0, 0.0, 1024.0);
 
-    public static final ModConfigSpec.DoubleValue FOG_HEAVY_RAIN = BUILDER
-            .comment("Visibility in the heaviest rain. Lighter rain sees further: this divided by the rain's strength",
-                    "(drizzle is about 0.15, heavy rain 0.7 to 1).")
-            .defineInRange("rain.heavyVisibility", 48.0, 2.0, 2048.0);
-    public static final ModConfigSpec.DoubleValue FOG_SNOW = BUILDER
-            .comment("Snow's visibility as a share of rain's at the same strength (0.5 = half as far).")
-            .defineInRange("rain.snowVisibility", 0.5, 0.05, 2.0);
-    public static final ModConfigSpec.DoubleValue FOG_RAIN_START = BUILDER
-            .comment("Where rain fog starts in full rain, as a share of its visibility: 0 is right at you, so the fog",
-                    "thickens continuously from you outward. Lighter rain moves the start out toward the game's own.")
-            .defineInRange("rain.fogStart", 0.0, 0.0, 0.95);
+    public static final ModConfigSpec.DoubleValue FOG_RAIN_LIGHT = BUILDER
+            .comment("Visibility in light rain (strength 0.15, drizzle), blocks: where a dark object fades to 2%. The fog",
+                    "is exponential from you outward; between the strengths it grows by the same factor per step, so",
+                    "it stays faint until the rain is heavy. 0 = no fog.")
+            .defineInRange("rain.visibilityLight", 0.0, 0.0, 100000.0);
+    public static final ModConfigSpec.DoubleValue FOG_RAIN_MODERATE = BUILDER
+            .comment("Visibility in moderate rain (strength 0.55), blocks. 0 = no fog.")
+            .defineInRange("rain.visibilityModerate", 500.0, 0.0, 100000.0);
+    public static final ModConfigSpec.DoubleValue FOG_RAIN_HEAVY = BUILDER
+            .comment("Visibility in the heaviest rain (strength 1), blocks. 0 = no fog.")
+            .defineInRange("rain.visibilityHeavy", 50.0, 0.0, 100000.0);
+    public static final ModConfigSpec.DoubleValue FOG_SNOW_LIGHT = BUILDER
+            .comment("Visibility in light snow (strength 0.15), blocks. 0 = no fog.")
+            .defineInRange("snow.visibilityLight", 500.0, 0.0, 100000.0);
+    public static final ModConfigSpec.DoubleValue FOG_SNOW_MODERATE = BUILDER
+            .comment("Visibility in moderate snow (strength 0.55), blocks. 0 = no fog.")
+            .defineInRange("snow.visibilityModerate", 50.0, 0.0, 100000.0);
+    public static final ModConfigSpec.DoubleValue FOG_SNOW_HEAVY = BUILDER
+            .comment("Visibility in the heaviest snow (strength 1), blocks. 0 = no fog.")
+            .defineInRange("snow.visibilityHeavy", 15.0, 0.0, 100000.0);
     public static final ModConfigSpec.ConfigValue<String> FOG_RAIN_COLOUR = BUILDER
             .comment("The rain and storm fog colour as hex RRGGBB: the fog and the sky under rain or a storm both turn",
                     "to it. This is its value in full daylight; it dims with the sky at dusk and night.")
@@ -228,10 +237,6 @@ public final class CloudConfig {
             .comment("How much darker the fog colour gets under the darkest storm (0.5 = half as bright). Snow darkens",
                     "less. Light rain stays at the rain colour.")
             .defineInRange("storm.darkening", 0.5, 0.0, 0.95);
-    public static final ModConfigSpec.DoubleValue FOG_CLOUD_HEIGHT = BUILDER
-            .comment("The storm fog hides clouds too, by their distance across the ground; this is how much their",
-                    "height counts as well (0 = a column: the cloud straight overhead never fogs; 1 = full distance).")
-            .defineInRange("storm.cloudHeightWeight", 0.05, 0.0, 1.0);
 
     static {
         BUILDER.pop().comment("Debug views.").push("debug");
@@ -337,9 +342,10 @@ public final class CloudConfig {
         dev.brights0ng.meteodyne.fog.FogTuning.fairCloudVisibility = FOG_FAIR_CLOUD.get();
         dev.brights0ng.meteodyne.fog.FogTuning.highCloudVisibility = FOG_HIGH_CLOUD.get();
         dev.brights0ng.meteodyne.fog.FogTuning.wispVisibility = FOG_WISP.get();
-        dev.brights0ng.meteodyne.fog.FogTuning.heavyRainVisibility = FOG_HEAVY_RAIN.get();
-        dev.brights0ng.meteodyne.fog.FogTuning.snowVisibility = FOG_SNOW.get();
-        dev.brights0ng.meteodyne.fog.FogTuning.rainFogStart = FOG_RAIN_START.get();
+        dev.brights0ng.meteodyne.fog.FogTuning.rainVisibilities = new double[] {
+                FOG_RAIN_LIGHT.get(), FOG_RAIN_MODERATE.get(), FOG_RAIN_HEAVY.get()};
+        dev.brights0ng.meteodyne.fog.FogTuning.snowVisibilities = new double[] {
+                FOG_SNOW_LIGHT.get(), FOG_SNOW_MODERATE.get(), FOG_SNOW_HEAVY.get()};
         dev.brights0ng.meteodyne.fog.FogTuning.rainFogColour = dev.brights0ng.meteodyne
                 .fog.FogTuning.parseColour(FOG_RAIN_COLOUR.get(), new double[] {0.36, 0.41, 0.50});
         dev.brights0ng.meteodyne.fog.FogTuning.snowFogColour = dev.brights0ng.meteodyne
@@ -349,7 +355,6 @@ public final class CloudConfig {
         dev.brights0ng.meteodyne.fog.FogTuning.stormHazeVisibility = FOG_STORM_HAZE.get();
         dev.brights0ng.meteodyne.fog.FogTuning.stormGreyVisibility = FOG_STORM_GREY.get();
         dev.brights0ng.meteodyne.fog.FogTuning.stormDarkening = FOG_STORM_DARKENING.get();
-        dev.brights0ng.meteodyne.fog.FogTuning.cloudFogHeightWeight = FOG_CLOUD_HEIGHT.get();
     }
 
     private static String snapshot() {

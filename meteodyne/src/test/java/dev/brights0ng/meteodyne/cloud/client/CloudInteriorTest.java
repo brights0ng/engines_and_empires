@@ -118,9 +118,9 @@ class CloudInteriorTest {
 
     @Test
     void rainThickensTheFog() {
-        assertEquals(FogTuning.heavyRainVisibility, FogTuning.rainVisibility(1, false), 1e-9);
-        assertTrue(FogTuning.rainVisibility(0.2, false) > FogTuning.rainVisibility(0.8, false));
-        assertEquals(FogTuning.rainVisibility(0.5, false) * 0.5, FogTuning.rainVisibility(0.5, true), 1e-9);
-        assertTrue(Double.isInfinite(FogTuning.rainVisibility(0, false)));
+        assertEquals(FogTuning.rainVisibilities[2], FogTuning.rainVisibility(1, 0), 1e-6);
+        assertTrue(FogTuning.rainVisibility(0.2, 0) > FogTuning.rainVisibility(0.8, 0));
+        assertTrue(FogTuning.rainVisibility(0.5, 1) < FogTuning.rainVisibility(0.5, 0));
+        assertTrue(Double.isInfinite(FogTuning.rainVisibility(0, 0)));
     }
 }

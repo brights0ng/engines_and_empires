@@ -1,5 +1,7 @@
 #version 150
 
+#moj_import <meteodyne:air_fog.glsl>
+
 // The high deck's see-through clouds (2026-10-07 evening, Bright): cirrostratus as strips along the wind with the sky
 // between nearly every one (in some places the real thin milky veil instead), cirrus as sparse, hooked fibres, the
 // wispiest of all. Made here from noise in the deck's frame (pattern, blocks; WindDir the wind's direction), faded in
@@ -17,9 +19,7 @@ uniform vec2 WindDir;
 uniform float FogStart;
 uniform float FogEnd;
 uniform float Opacity;
-// The storm fog (start, end, height weight; end 0 = none), as on the voxel clouds: fades the veil out except straight
-// overhead (2026-10-09).
-uniform vec3 StormFog;
+// The air's fog (overhaul 2026-12-04, air_fog.glsl) fades the veil out as it does the voxel clouds.
 
 in vec4 cover;
 in vec2 pattern;
@@ -95,10 +95,7 @@ void main() {
 
     float alpha = 1.0 - (1.0 - aCs * cs) * (1.0 - aCi * ci);
     alpha = min(1.0, alpha * (1.0 - smoothstep(FogStart, FogEnd, horizontal)) * Opacity);
-    if (StormFog.y > 0.0) {
-        float d = length(vec2(horizontal, viewVector.y * StormFog.z));
-        alpha *= 1.0 - clamp((d - StormFog.x) / max(StormFog.y - StormFog.x, 1.0), 0.0, 1.0);
-    }
+    alpha *= meteodyne_air_transmittance(viewVector);
     if (alpha <= 0.003) {
         discard;
     }

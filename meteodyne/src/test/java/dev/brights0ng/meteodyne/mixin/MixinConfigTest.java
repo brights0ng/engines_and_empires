@@ -33,7 +33,8 @@ class MixinConfigTest {
     private static final String PACKAGE = "dev.brights0ng.meteodyne.mixin";
     private static final String PLUGIN = "dev.brights0ng.meteodyne.MeteodyneMixinPlugin";
     /** The mixins that need another mod loaded, and that mod's id; every other mixin always applies. */
-    private static final Map<String, String> GATED = Map.ofEntries();
+    private static final Map<String, String> GATED = Map.ofEntries(
+            Map.entry("client.SodiumShaderLoaderMixin", "sodium"));
 
     @Test
     void theConfigListsOnlyMixinClassesThatExist() throws IOException {

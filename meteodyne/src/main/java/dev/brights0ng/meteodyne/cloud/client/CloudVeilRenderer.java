@@ -145,12 +145,8 @@ public final class CloudVeilRenderer {
         shader.safeGetUniform("FogStart").set(far * 0.45f);
         shader.safeGetUniform("FogEnd").set(far);
         shader.safeGetUniform("Opacity").set((float) CloudTuning.veilOpacity);
-        float[] storm = dev.brights0ng.meteodyne.fog.client.FogEffects.cloudFog();
-        if (storm != null) {
-            shader.safeGetUniform("StormFog").set(storm[0], storm[1], storm[2]);
-        } else {
-            shader.safeGetUniform("StormFog").set(0f, 0f, 0f);
-        }
+        // The air's fog along each line of sight (fog overhaul, 2026-12-04).
+        dev.brights0ng.meteodyne.fog.client.FogEffects.uploadAirFog(shader, camera.y);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.enableDepthTest();

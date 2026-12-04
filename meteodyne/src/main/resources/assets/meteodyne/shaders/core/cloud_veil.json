@@ -15,6 +15,9 @@
     { "name": "FogStart", "type": "float", "count": 1, "values": [ 1500.0 ] },
     { "name": "FogEnd", "type": "float", "count": 1, "values": [ 3072.0 ] },
     { "name": "Opacity", "type": "float", "count": 1, "values": [ 1.0 ] },
-    { "name": "StormFog", "type": "float", "count": 3, "values": [ 0.0, 0.0, 0.0 ] }
+    { "name": "FogBandA", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.0 ] },
+    { "name": "FogBandB", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.0 ] },
+    { "name": "CameraY", "type": "float", "count": 1, "values": [ 64.0 ] },
+    { "name": "FogPath", "type": "float", "count": 1, "values": [ 3072.0 ] }
   ]
 }

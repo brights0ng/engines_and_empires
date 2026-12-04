@@ -81,6 +81,13 @@ public final class CloudRenderer {
         } catch (IOException e) {
             Meteodyne.LOGGER.error("Clouds: couldn't load the high-cloud veil shader", e);
         }
+        try {
+            event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                    Meteodyne.id("sky_fog"),
+                    DefaultVertexFormat.POSITION), SkyFogRenderer::setShader);
+        } catch (IOException e) {
+            Meteodyne.LOGGER.error("Fog: couldn't load the sky fog shader", e);
+        }
     }
 
     public static void onRenderStage(RenderLevelStageEvent event) {
@@ -96,6 +103,8 @@ public final class CloudRenderer {
             if (active(level) && !shaders) {
                 // Terrain the fog has fully hidden mustn't hide the clouds behind it.
                 FoggedTerrainDepth.apply(event.getModelViewMatrix(), event.getProjectionMatrix());
+                // The sky fogged by direction, under the clouds (fog overhaul, 2026-12-04).
+                SkyFogRenderer.apply(event.getModelViewMatrix(), event.getProjectionMatrix(), camera.y);
                 drawAll(level, event, camera, time, partial);
             }
         } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
@@ -141,15 +150,8 @@ public final class CloudRenderer {
             shader.safeGetUniform("CloudFogSphere").set(0f);
         }
         shader.safeGetUniform("Flash").set(0f);
-        // The storm fog hides the clouds too, as a column (2026-10-09).
-        float[] storm = dev.brights0ng.meteodyne.fog.client.FogEffects.cloudFog();
-        if (storm != null) {
-            float[] c = RenderSystem.getShaderFogColor();
-            shader.safeGetUniform("StormFog").set(storm[0], storm[1], storm[2]);
-            shader.safeGetUniform("StormFogColor").set(c[0], c[1], c[2]);
-        } else {
-            shader.safeGetUniform("StormFog").set(0f, 0f, 0f);
-        }
+        // The air's fog (rain, snow, haze) along each line of sight (fog overhaul, 2026-12-04).
+        dev.brights0ng.meteodyne.fog.client.FogEffects.uploadAirFog(shader, camera.y);
         // Lightning's local glow (weather phase 6c).
         dev.brights0ng.meteodyne.lightning.client.ClientLightning.upload(shader, camera);
         CloudLight light = CloudLight.at(level.getTimeOfDay(partial));

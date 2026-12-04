@@ -1,5 +1,5 @@
 {
-  "required": true,
+  "required": false,
   "minVersion": "0.8",
   "package": "dev.brights0ng.meteodyne.mixin",
   "plugin": "dev.brights0ng.meteodyne.MeteodyneMixinPlugin",
@@ -36,7 +36,8 @@
     "client.LightningBoltSoundMixin",
     "client.ClientLevelSkyDarkenMixin",
     "client.FogRendererStormMixin",
-    "client.LevelRendererSunMixin"
+    "client.LevelRendererSunMixin",
+    "client.SodiumShaderLoaderMixin"
   ],
   "injectors": {
     "defaultRequire": 1
