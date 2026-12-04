@@ -10,6 +10,8 @@
 // Edited by Claude: the ship recordings for the lever replays, behind -Pmeteodyne.shipRecord; scenario 7, an engine
 // room warming the cabin through an open doorway (M9e, decision 19).
 // Ported by Claude: lava aboard heats the air over it, from HeatShipGameTests (M9f).
+// Edited by Claude: the doorway's ships held loaded; an autosave mid-run; the flight read over the air its region was
+// restored over (M9f f3).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -668,7 +670,8 @@ public final class AirflowShipSceneGameTests {
     /**
      * S1 flies away and back: with nobody near its region retires after its grace and saves; the ship moves into
      * colder air (higher, and midwinter); reopened, room A's offset is its saved one decayed at the tiles' tau, over
-     * the new outside air.
+     * the outside air the region was built over (M9f f3: not the outside air at the read, which the weather field may
+     * have moved since).
      */
     @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_save_flight",
             timeoutTicks = 2400)
@@ -679,6 +682,7 @@ public final class AirflowShipSceneGameTests {
         ServerSubLevel[] ship = {l.ship()};
         BlockPos a = at(l, ROOM_A.getX(), ROOM_A.getY(), ROOM_A.getZ());
         double[] v = new double[6];
+        v[4] = Double.NaN;
         long[] t = new long[2];
         boolean[] done = {false};
         Runnable cleanup = () -> {
@@ -710,17 +714,27 @@ public final class AirflowShipSceneGameTests {
                 })
                 .thenIdle(100)
                 .thenExecute(() -> l.ships().keepForTests(ship[0], true)) // back: someone near again
-                .thenWaitUntil(() -> helper.assertTrue(running(l.region()), "waiting for it to reopen"))
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    if (r != null && Double.isNaN(v[4]) && !Double.isNaN(r.sentT())) {
+                        v[4] = r.sentT(); // M9f f3: the outside air it is built and restored over
+                    }
+                    helper.assertTrue(running(r), "waiting for it to reopen");
+                })
                 .thenExecute(() -> {
                     AirflowShipRegions.Region r = l.region();
                     t[1] = level.getGameTime();
                     v[2] = r.outsideT();
-                    v[3] = liveA(level, ship[0], r);
+                    // M9f f3: room A's offset from the outside air the region was restored over, not from the outside
+                    // air now: the weather field can move the outside air between the build and this read (the
+                    // season set back half a year in one tick: its anomaly steps as its normals catch up), and the
+                    // room's air doesn't jump with it, so "now" counted that move as a wrong restore
+                    v[3] = frame(level, Vec3.atCenterOf(ShipScenes.plot(ship[0], -3, 2, 0))) - v[4];
                     double expected = v[1] * Math.exp(-(t[1] - t[0]) / dev.brights0ng.meteodyne.airflow.AirflowSaved.TAU_TICKS);
                     Meteodyne.LOGGER.info("M9d flight s1: outside {} -> {} | room A saved {} at retiring, {} ticks"
-                                    + " later expected {} (tau {} ticks), reopened {} restored {}", fmt(v[0]),
+                                    + " later expected {} (tau {} ticks), reopened {} over {} restored {}", fmt(v[0]),
                             fmt(v[2]), fmt(v[1]), t[1] - t[0], fmt(expected),
-                            dev.brights0ng.meteodyne.airflow.AirflowSaved.TAU_TICKS, fmt(v[3]), r.restored());
+                            dev.brights0ng.meteodyne.airflow.AirflowSaved.TAU_TICKS, fmt(v[3]), fmt(v[4]), r.restored());
                     helper.assertTrue(r.restored(), "s1: reopened from its save");
                     helper.assertTrue(v[2] < v[0] - 2, "s1: the outside air is colder where it went: " + v[2] + " vs "
                             + v[0]);
@@ -1046,6 +1060,9 @@ public final class AirflowShipSceneGameTests {
             // held up in the open air, as the scenes' ships are (at the ground the wind is sheltered away)
             at[i] = new Vector3d(ships[i].logicalPose().position()).add(0, ShipScenes.HIGH, 0);
             hold(helper, ships[i], at[i]);
+            // M9f f3: held loaded. The second ship reaches past the test cell; where the cell's chunks end short of it,
+            // Sable unloads it (UNLOADED, its chunk not loaded enough to tick) and its region never opens
+            forceLoaded(helper, ships[i], true);
             session.ships().keepForTests(ships[i], true);
         }
         boolean[] done = {false};
@@ -1053,6 +1070,7 @@ public final class AirflowShipSceneGameTests {
             if (!done[0]) {
                 done[0] = true;
                 for (ServerSubLevel ship : ships) {
+                    forceLoaded(helper, ship, false);
                     session.ships().keepForTests(ship, false);
                     if (!ship.isRemoved()) {
                         ShipScenes.remove(helper, ship);
@@ -1221,6 +1239,73 @@ public final class AirflowShipSceneGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Written by Claude (M9f f3): an autosave with a ship's region running. Once the region has written its air into
+     * its plot chunks, the server saves everything (the autosave's path) mid-run: the same region steps on within
+     * {@link #SAVE_BACK_TICKS} ticks, and its plot chunks' air save is still there, unchanged but for its decay.
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_autosave", timeoutTicks = 2000)
+    public static void aShipsAirRunsOnThroughAnAutosave(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Live l = open(helper, Kind.S1_CABIN, 0, 0);
+        BlockPos a = at(l, ROOM_A.getX(), ROOM_A.getY(), ROOM_A.getZ());
+        long[] saved = {-1};
+        long[] before = new long[2];
+        double[] plot = new double[2];
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                close(helper, l);
+            }
+        };
+        holding(helper, new ServerSubLevel[] {l.ship()}, l.at(), done, cleanup, 2000);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    helper.assertTrue(running(r), "waiting for S1's region");
+                    helper.assertTrue(liveA(level, l.ship(), r) > SAVED_WARM, "waiting for room A to warm");
+                })
+                .thenExecute(() -> l.region().slot().requestSave())
+                .thenWaitUntil(() -> helper.assertTrue(!Double.isNaN(AirflowShipRun.saved(level, a)),
+                        "waiting for the region's air save in its plot chunks"))
+                .thenExecute(() -> {
+                    AirflowShipRegions.Region r = l.region();
+                    before[0] = r.id();
+                    before[1] = r.slot().steps();
+                    plot[0] = AirflowShipRun.saved(level, a);
+                    saved[0] = level.getGameTime();
+                    level.getServer().saveEverything(true, false, false); // what the autosave calls
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(level.getGameTime() - saved[0] <= SAVE_BACK_TICKS,
+                            "the ship's region steps again within " + SAVE_BACK_TICKS + " ticks of the save");
+                    AirflowShipRegions.Region r = l.region();
+                    helper.assertTrue(running(r) && r.slot().steps() > before[1],
+                            "waiting for the ship's region to step after the save");
+                })
+                .thenExecute(() -> {
+                    try {
+                        AirflowShipRegions.Region r = l.region();
+                        plot[1] = AirflowShipRun.saved(level, a);
+                        long ticks = level.getGameTime() - saved[0];
+                        Meteodyne.LOGGER.info("M9f autosave: region {} -> {}, stepping {} ticks after the save; room A's"
+                                        + " plot save {} -> {}; counts {}", before[0], r.id(), ticks, fmt(plot[0]),
+                                fmt(plot[1]), java.util.Arrays.toString(l.ships().counts()));
+                        helper.assertTrue(r.id() == before[0], "the save leaves the same region running: " + before[0]
+                                + " -> " + r.id());
+                        helper.assertTrue(Math.abs(plot[1] - plot[0]) < 0.01 * Math.abs(plot[0]),
+                                "room A's plot save is kept through the save: " + plot[0] + " -> " + plot[1]);
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /** How soon after a save a ship's region must be stepping again, ticks (M9f f3). */
+    private static final int SAVE_BACK_TICKS = 200;
+
     // ---- big ships (M9d) ----
 
     /** Game time the S4 border gate steps, s. */
@@ -1236,7 +1321,7 @@ public final class AirflowShipSceneGameTests {
      */
     private static Live openS4(GameTestHelper helper, AirflowMerge.Mode mode) {
         Live l = open(helper, Kind.S4_LARGE, 0, 0);
-        forceS4(helper, l.ship(), true);
+        forceLoaded(helper, l.ship(), true);
         l.ships().mergeForTests(mode);
         for (BlockPos fire : l.scene().sources()) { // put out: the same block (a block taken away can split the ship)
             ShipScenes.set(l.ship(), fire.getX(), fire.getY(), fire.getZ(), ShipScenes.get(l.ship(), fire.getX(),
@@ -1249,10 +1334,11 @@ public final class AirflowShipSceneGameTests {
     }
 
     /**
-     * Holds S4 loaded (or lets it go): Sable unloads a ship that reaches a world chunk not loaded enough to tick, and
-     * the test cell's chunks don't reach the ends of its 80-long hull. A force-load ticket keeps it.
+     * Holds a ship loaded (or lets it go): Sable unloads a ship that reaches a world chunk not loaded enough to tick, and
+     * the test cell's chunks don't reach the ends of S4's 80-long hull, nor (wherever the cell falls against the chunk
+     * grid) always the doorway test's second ship (M9f f3). A force-load ticket keeps it.
      */
-    private static void forceS4(GameTestHelper helper, ServerSubLevel ship, boolean force) {
+    private static void forceLoaded(GameTestHelper helper, ServerSubLevel ship, boolean force) {
         ServerSubLevelContainer container = SubLevelContainer.getContainer(helper.getLevel());
         if (force) {
             container.addForceLoadTicket(ship,
@@ -1272,7 +1358,7 @@ public final class AirflowShipSceneGameTests {
         Runnable cleanup = () -> {
             if (!done[0]) {
                 done[0] = true;
-                forceS4(helper, l.ship(), false);
+                forceLoaded(helper, l.ship(), false);
                 close(helper, l);
             }
         };
@@ -1466,7 +1552,7 @@ public final class AirflowShipSceneGameTests {
         Live l = open(helper, kind, state.speed, 0);
         boolean big = kind == Kind.S4_LARGE;
         if (big) {
-            forceS4(helper, l.ship(), true);
+            forceLoaded(helper, l.ship(), true);
         }
         ServerLevel level = helper.getLevel();
         Box room = l.scene().rooms().get(0).inside();
@@ -1490,7 +1576,7 @@ public final class AirflowShipSceneGameTests {
                 l.session().stopRecording();
                 l.session().removeStandIn(standIn);
                 if (big) {
-                    forceS4(helper, l.ship(), false);
+                    forceLoaded(helper, l.ship(), false);
                 }
                 close(helper, l);
             }
