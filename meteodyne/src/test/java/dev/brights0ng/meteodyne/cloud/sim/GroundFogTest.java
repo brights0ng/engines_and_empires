@@ -32,11 +32,29 @@ public class GroundFogTest {
         assertFalse(GroundFog.of(1.02, 0.92, 7, 0, -3, 40, 0, 0, 0, 1).any(), "wind mixes it away");
         assertFalse(GroundFog.of(1.02, 0.92, 1, 0.9, -3, 40, 0, 0, 0, 1).any(), "overcast: no radiative cooling");
         assertFalse(night(0.88, 40).any(), "dry air");
-        assertFalse(GroundFog.of(0.8, 0.9, 1, 0, 1.5, 40, 0.5, 0.9, 0, 1).any(), "a summer afternoon burns it off");
+        assertFalse(GroundFog.of(0.8, 0.9, 1, 0, 1.5, 40, 0.5, 13, 0, 1).any(), "a summer afternoon burns it off");
     }
 
     @Test
     void valleysCoolInto() {
+        assertTrue(night(0.955, 40).any());
+    }
+
+    /** Bright 2026-12-04: fog lingered to mid-morning; it should be gone soon after sunrise. */
+    @Test
+    void theSunBurnsItOffSoonAfterSunrise() {
+        GroundFog.Fog dawn = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 6, 0, 1);
+        GroundFog.Fog seven = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 7, 0, 1);
+        GroundFog.Fog eight = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 8, 0, 1);
+        GroundFog.Fog evening = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 20, 0, 1);
+        assertTrue(dawn.density() > 0.9, "thick at sunrise: " + dawn);
+        assertTrue(seven.density() < dawn.density() && seven.any(), "thinning: " + seven);
+        assertFalse(eight.any(), "gone by 8: " + eight);
+        assertTrue(evening.any(), "evening fog can form again");
+    }
+
+    @Test
+    void valleysCoolIntoToo() {
         // Just short of saturation: the flat stays clear, the hollow's drained cold air fogs.
         assertFalse(night(0.955, 0).any());
         assertTrue(night(0.955, 40).any());
@@ -45,9 +63,9 @@ public class GroundFogTest {
     @Test
     void winterValleyFogLastsTheDay() {
         // Midwinter afternoon in a deep hollow under a high, the air mass nearly saturated on average.
-        GroundFog.Fog trapped = GroundFog.of(0.9, 1.0, 1, 0, 1, 40, -1, 0.6, 0.8, 1);
-        GroundFog.Fog open = GroundFog.of(0.9, 1.0, 1, 0, 1, 0, -1, 0.6, 0.8, 1);
-        GroundFog.Fog summer = GroundFog.of(0.9, 1.0, 1, 0, 1, 40, 1, 0.6, 0.8, 1);
+        GroundFog.Fog trapped = GroundFog.of(0.9, 1.0, 1, 0, 1, 40, -1, 14, 0.8, 1);
+        GroundFog.Fog open = GroundFog.of(0.9, 1.0, 1, 0, 1, 0, -1, 14, 0.8, 1);
+        GroundFog.Fog summer = GroundFog.of(0.9, 1.0, 1, 0, 1, 40, 1, 14, 0.8, 1);
         assertTrue(trapped.any(), "the cold pool keeps it: " + trapped);
         assertFalse(open.any(), "open ground clears");
         assertFalse(summer.any(), "summer hollows clear");
@@ -62,7 +80,7 @@ public class GroundFogTest {
 
     @Test
     void visibilityRunsThinToThick() {
-        assertEquals(GroundFog.THIN_VISIBILITY, GroundFog.visibility(0.0101), 20);
+        assertEquals(GroundFog.THIN_VISIBILITY, GroundFog.visibility(0.0101), 30);
         assertEquals(GroundFog.THICK_VISIBILITY, GroundFog.visibility(1), 1e-9);
         assertTrue(Double.isInfinite(GroundFog.visibility(0)));
     }

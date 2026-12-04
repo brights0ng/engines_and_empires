@@ -587,7 +587,8 @@ public final class CloudDiagnostics {
         // used to sit at the bottom of the low deck), not cloud.
         GroundFog.Fog fog = water ? GroundFog.NONE
                 : GroundFog.of(rhNow, rh, Math.hypot(air.windSX(), air.windSZ()), overcast, excess,
-                Double.isFinite(air.hollow()) ? air.hollow() : 0, s, ClimateCurves.solar(dayTime), subsidence);
+                Double.isFinite(air.hollow()) ? air.hollow() : 0, s,
+                (6 + Math.floorMod(dayTime, 24000L) / 1000.0) % 24, subsidence);
         if (water && air.t() > air.base() + 2) {
             // Warm, moist air over cooler water: sea fog and stratus.
             b.reason = "warm air over cool water";

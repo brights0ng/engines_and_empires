@@ -1,6 +1,7 @@
 package dev.brights0ng.meteodyne.fog.client;
 
 import com.mojang.blaze3d.shaders.FogShape;
+import org.joml.Vector3f;
 
 import dev.brights0ng.meteodyne.cloud.CloudScale;
 import dev.brights0ng.meteodyne.cloud.client.CloudConfig;
@@ -122,6 +123,51 @@ public final class FogEffects {
     /** Ground fog now: {density 0-1, top world y}. */
     public static double[] ground() {
         return new double[]{groundDensity, groundTop};
+    }
+
+    /** Ground fog's own colour: a near-white grey (Bright, 2026-12-04: whiter, not the sky's colour). */
+    static final double[] GROUND_COLOUR = {0.86, 0.87, 0.89};
+    /** What low sunlight through it turns it to, looking toward the sun. */
+    static final double[] GROUND_SUNLIT = {1.0, 0.78, 0.5};
+
+    /**
+     * Ground fog's colour seen along direction ({@code dx}, {@code dy}, {@code dz}): {@link #GROUND_COLOUR} lit by the
+     * day-night light, glowing warm only when looking toward a low sun (Bright: only fog between the player and the
+     * rising sun is orange; never very blue; the rest doesn't change as the camera turns).
+     */
+    public static float[] groundColour(ClientLevel level, float partial, double dx, double dy, double dz) {
+        double a = level.getTimeOfDay(partial) * Math.PI * 2;
+        double day = Math.max(0, Math.min(1, Math.cos(a) * 2 + 0.5));
+        double light = 0.1 + 0.9 * day;
+        // The sun crosses the sky east (+x) to west about the z axis.
+        double sx = -Math.sin(a), sy = Math.cos(a);
+        double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        double glow = 0;
+        if (len > 1e-6) {
+            double toward = Math.max(0, (dx * sx + dy * sy) / len);
+            double low = 1 - smoothstep((sy - 0.05) / 0.35);
+            double up = smoothstep((sy + 0.12) / 0.15);
+            glow = 0.75 * Math.pow(toward, 5) * low * up;
+        }
+        float[] out = new float[3];
+        for (int k = 0; k < 3; k++) {
+            double c = GROUND_COLOUR[k] + (GROUND_SUNLIT[k] - GROUND_COLOUR[k]) * glow;
+            out[k] = (float) clamp(c * Math.max(light, 0.6 * glow));
+        }
+        return out;
+    }
+
+    /** How much the camera sees ground fog's colour as its fog (inside it, by how thick), 0-1. */
+    private static double groundWeight(double cameraY) {
+        if (groundExtinction() <= 0) {
+            return 0;
+        }
+        return smoothstep((groundTop - cameraY) / GROUND_EDGE) * Math.min(1, groundDensity * 2.5) * exposure;
+    }
+
+    private static double smoothstep(double t) {
+        double c = t < 0 ? 0 : Math.min(1, t);
+        return c * c * (3 - 2 * c);
     }
 
     /** How far a ray to the sky counts through the fog, blocks: as far as the clouds are drawn. */
@@ -327,6 +373,15 @@ public final class FogEffects {
             return;
         }
         float partial = (float) event.getPartialTick();
+        // Inside ground fog: its own whitish colour, warm only toward a low sun (fog pass 2).
+        double gw = groundWeight(event.getCamera().getPosition().y);
+        if (gw > 1e-3) {
+            Vector3f look = event.getCamera().getLookVector();
+            float[] g = groundColour(level, partial, look.x(), look.y(), look.z());
+            event.setRed((float) (event.getRed() + (g[0] - event.getRed()) * gw));
+            event.setGreen((float) (event.getGreen() + (g[1] - event.getGreen()) * gw));
+            event.setBlue((float) (event.getBlue() + (g[2] - event.getBlue()) * gw));
+        }
         if (skyTint(partial) <= 1e-4) {
             return;
         }

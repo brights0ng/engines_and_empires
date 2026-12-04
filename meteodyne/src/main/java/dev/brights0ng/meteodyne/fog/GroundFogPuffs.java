@@ -21,7 +21,7 @@ public final class GroundFogPuffs {
     /** The most puffs laid out. */
     public static final int MAX = 2500;
     /** A puff's opacity in the thickest fog (overlapping puffs build it up). Bright 2026-12-04: far too sparse. */
-    static final double ALPHA = 0.4;
+    static final double ALPHA = 0.32;
     /** Blocks of fog depth per extra layer of puffs, and the most layers. */
     static final double LAYER_DEPTH = 9;
     static final int MAX_LAYERS = 3;

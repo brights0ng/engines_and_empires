@@ -7,8 +7,8 @@ import dev.brights0ng.meteodyne.sim.SimMath;
  *
  * <h2>What makes it</h2>
  * Fog forms where air next to the ground cools to saturation: clear calm nights over moist ground, thickest around
- * sunrise (the night's coldest hour), burning off a couple of hours after it as the sun warms the air. All of that
- * follows from the ground humidity <i>now</i> ({@code rhNow}, which already carries the night's cooling):
+ * sunrise (the night's coldest hour), burning off soon after it ({@link #burn}: gone by 7:45, Bright 2026-12-04). The
+ * rest follows from the ground humidity <i>now</i> ({@code rhNow}, which already carries the night's cooling):
  * <ul>
  *   <li><b>Saturation:</b> the ground air within a few per cent of saturation.</li>
  *   <li><b>Calm:</b> wind mixes the cooled layer away (full under 2 m/s, none from 6).</li>
@@ -31,8 +31,9 @@ public final class GroundFog {
     public static final double MIN_DEPTH = 6;
     public static final double MAX_DEPTH = 40;
     /** Visibility inside thin and thick fog, blocks (the clients' extinction goes between them). */
-    public static final double THIN_VISIBILITY = 500;
-    public static final double THICK_VISIBILITY = 15;
+    public static final double THIN_VISIBILITY = 700;
+    /** Bright 2026-12-04: 15 was too thick at the camera. */
+    public static final double THICK_VISIBILITY = 35;
     /** Ground humidity at which fog starts at frequency 1, and the rise over which it thickens fully. */
     static final double ONSET = 0.97;
     static final double SPAN = 0.05;
@@ -96,31 +97,45 @@ public final class GroundFog {
      * @param excess     the diagnostics' instability excess, C (negative: stable)
      * @param hollow     how far the ground lies below the ground around it, blocks (0 on flats and ridges)
      * @param season     -1 midwinter to +1 midsummer
-     * @param solar      how hard the sun heats the ground now, 0-1 ({@code ClimateCurves.solar})
+     * @param hour       the hour of the day, 0-24 (sunrise at 6)
      * @param subsidence sinking air under a high, 0-1
      */
     public static Fog of(double rhNow, double rhMean, double wind, double overcast, double excess, double hollow,
-                         double season, double solar, double subsidence) {
-        return of(rhNow, rhMean, wind, overcast, excess, hollow, season, solar, subsidence, frequency);
+                         double season, double hour, double subsidence) {
+        return of(rhNow, rhMean, wind, overcast, excess, hollow, season, hour, subsidence, frequency);
+    }
+
+    /** Hours after sunrise (6:00) the sun starts to burn fog off, and how long it takes (Bright: sooner than 9:00). */
+    static final double BURN_START = 6.25;
+    static final double BURN_HOURS = 1.5;
+
+    /**
+     * How far the day's sun has burnt off fog at {@code hour}, 0-1: from a quarter hour after sunrise to full by
+     * 7:45, easing off again from 17:00 to 19:00 so evening fog can form. Only a winter cold pool resists it.
+     */
+    public static double burn(double hour) {
+        double h = ((hour % 24) + 24) % 24;
+        return SimMath.smooth((h - BURN_START) / BURN_HOURS) * (1 - SimMath.smooth((h - 17) / 2));
     }
 
     /** As {@link #of(double, double, double, double, double, double, double, double, double)} at frequency {@code f}. */
     static Fog of(double rhNow, double rhMean, double wind, double overcast, double excess, double hollow,
-                  double season, double solar, double subsidence, double f) {
+                  double season, double hour, double subsidence, double f) {
         if (!(f > 0) || !Double.isFinite(rhNow)) {
             return NONE;
         }
+        double burn = burn(hour);
         double pool = SimMath.smooth(Math.max(0, hollow) / HOLLOW);
         double calm = 1 - SimMath.smooth((wind - 2) / 4);
         double winter = SimMath.smooth(-season / 0.7);
         // The trapped cold pool: a winter hollow in calm air, more so under a high's lid.
         double trap = pool * winter * calm * (0.4 + 0.6 * SimMath.clamp01(subsidence));
-        double rh = rhNow + trap * Math.max(0, rhMean - rhNow) + POOL_BONUS * pool * (1 - solar);
+        double rh = rhNow + trap * Math.max(0, rhMean - rhNow) + POOL_BONUS * pool * (1 - burn);
         double shift = Math.min(0.08, SHIFT_PER_DOUBLING * Math.log(f) / Math.log(2));
         double sat = SimMath.smooth((rh - (ONSET - shift)) / SPAN);
         double clear = 1 - SimMath.smooth((overcast - 0.3) / 0.5);
         double stable = Math.max(SimMath.smooth(-excess / 2), trap);
-        double density = sat * calm * Math.max(clear, trap) * stable * (0.5 + 0.5 * pool);
+        double density = sat * calm * Math.max(clear, trap) * stable * (0.5 + 0.5 * pool) * (1 - burn * (1 - trap));
         if (density <= 0.01) {
             return NONE;
         }
