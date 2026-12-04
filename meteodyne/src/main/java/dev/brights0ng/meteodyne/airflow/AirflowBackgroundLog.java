@@ -1,4 +1,4 @@
-// Written by Claude (GreedyFluids M8c c0).
+// Written by Claude (GreedyFluids M8c c0). Edited by Claude: version 2, a region's tiers and OUTSIDE mask (M9e).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.io.BufferedInputStream;
@@ -41,7 +41,10 @@ import dev.brights0ng.greedyfluids.grid.Material;
  *           shut, 3 door open), double conductance per block (m/s), heat capacity relative to air, fixed wall
  *           temperature (C, NaN for none); the codes, nx·ny·nz bytes in region-cell order (y·nz + z)·nx + x; int
  *           source count, then per source int cell, double watts, double limit (C, NaN for none); then a weather
- *           body.</li>
+ *           body; then (version 2, M9e) double the near tier's radius (m, 0: no tiers) and the far gate (C), and int
+ *           the OUTSIDE mask's length (0: none; else nx·ny·nz), then that many booleans in region-cell order. A
+ *           ship's region is recorded under the negative of its id. A big ship's tile's cut faces aren't
+ *           recorded.</li>
  *       <li>{@link #WEATHER}: a weather body.</li>
  *       <li>{@link #EDIT}: int x, y, z (region cells), then the new cell as one palette entry.</li>
  *       <li>{@link #SOURCE}: int x, y, z (region cells), double watts, double limit.</li>
@@ -55,11 +58,12 @@ import dev.brights0ng.greedyfluids.grid.Material;
  *       floats ({@link AirflowField} lattice, C, ordered (j·lz + k)·lx + i); int tops length (−1 unchanged, 0 none),
  *       then each column's first open height (region cells, ordered z·nx + x).</li>
  * </ul>
- * {@link #read} decodes a file, filling in unchanged lattices and tops.
+ * {@link #read} decodes a file, filling in unchanged lattices and tops; it reads versions 1 and 2 (a version 1 region
+ * has no tiers and no mask).
  */
 public final class AirflowBackgroundLog implements AutoCloseable {
 
-    public static final int MAGIC = 0x47464247, VERSION = 1;
+    public static final int MAGIC = 0x47464247, VERSION = 2;
     public static final byte END = 0, REGION = 1, WEATHER = 2, EDIT = 3, SOURCE = 4, BODIES = 5, RETIRE = 6;
     /** A body that moved less than this since the last bodies written isn't written again, blocks. */
     public static final double BODY_STEP = 0.25;
@@ -120,6 +124,15 @@ public final class AirflowBackgroundLog implements AutoCloseable {
             lastTops.remove(id);
             lastBodies.remove(id);
             weatherBody(id, spec.backgroundT(), spec.windX(), spec.windZ(), spec.lattice(), spec.tops());
+            out.writeDouble(spec.nearRadius()); // M9e: version 2
+            out.writeDouble(spec.farGate());
+            boolean[] outside = spec.outside();
+            out.writeInt(outside == null ? 0 : outside.length);
+            if (outside != null) {
+                for (boolean o : outside) {
+                    out.writeBoolean(o);
+                }
+            }
             regions++;
         });
     }
@@ -334,10 +347,14 @@ public final class AirflowBackgroundLog implements AutoCloseable {
     public record CellInfo(byte kind, double conductance, double capacity, double wall) {
     }
 
-    /** A region's build; {@code weather} is the weather it was built with. */
+    /**
+     * A region's build; {@code weather} is the weather it was built with. Version 2 (M9e): the near tier's radius (m,
+     * 0: none), the far gate (C) and the OUTSIDE mask (null: none; a version 1 dump has none of them).
+     */
     public record Region(long tick, int id, int x0, int y0, int z0, int nx, int ny, int nz, double kappa, double film,
                          boolean restored, boolean snapshot, CellInfo[] palette, byte[] cells, int[] sourceCells,
-                         double[] sourceWatts, double[] sourceLimits, Weather weather) implements Entry {
+                         double[] sourceWatts, double[] sourceLimits, Weather weather, double nearRadius,
+                         double farGate, boolean[] outside) implements Entry {
     }
 
     /** Weather; {@code lattice} and {@code tops} are filled in when unchanged (null: none). */
@@ -369,7 +386,7 @@ public final class AirflowBackgroundLog implements AutoCloseable {
                 throw new IOException("not a background dump");
             }
             int version = in.readInt();
-            if (version != VERSION) {
+            if (version != 1 && version != VERSION) {
                 throw new IOException("unknown background dump version " + version);
             }
             long start = in.readLong();
@@ -407,8 +424,21 @@ public final class AirflowBackgroundLog implements AutoCloseable {
                             lattices.remove(id);
                             tops.remove(id);
                             Weather w = readWeather(in, tick, id, lattices, tops);
+                            double near = 0, gate = Double.NaN;
+                            boolean[] outside = null;
+                            if (version >= 2) { // M9e
+                                near = in.readDouble();
+                                gate = in.readDouble();
+                                int k = in.readInt();
+                                if (k > 0) {
+                                    outside = new boolean[k];
+                                    for (int i = 0; i < k; i++) {
+                                        outside[i] = in.readBoolean();
+                                    }
+                                }
+                            }
                             entries.add(new Region(tick, id, x0, y0, z0, nx, ny, nz, kappa, film, restored, snapshot,
-                                    palette, cells, at, watts, limits, w));
+                                    palette, cells, at, watts, limits, w, near, gate, outside));
                         }
                         case WEATHER -> entries.add(readWeather(in, tick, id, lattices, tops));
                         case EDIT -> entries.add(new Edit(tick, id, in.readInt(), in.readInt(), in.readInt(),

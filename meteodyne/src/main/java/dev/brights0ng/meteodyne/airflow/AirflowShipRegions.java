@@ -1,6 +1,7 @@
 // Written by Claude (M9b). Edited by Claude: the readers' outside air and the region at a plot point; bodies aboard,
 // the near and far tiers (M9c). Edited by Claude: saved into its plot chunks and built from them; cleared when its ship
-// is removed; a big ship cut into tiles with EXCHANGE between them, grouped once per geometry (M9d).
+// is removed; a big ship cut into tiles with EXCHANGE between them, grouped once per geometry (M9d). Edited by Claude:
+// recorded into the background dump under negative ids (M9e).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -239,6 +240,8 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     private final AirflowSections sections;
     /** The stand-ins' world positions (the world's manager keeps them). */
     private final Supplier<List<Vec3>> standIns;
+    /** The running recording, or null (M9e: its background dump holds the ships' regions under negative ids). */
+    private final Supplier<AirflowRecorder> recorder;
     private final List<Hull> hulls = new ArrayList<>();
     private final Map<Object, Hull> byShip = new IdentityHashMap<>();
     /** Every slot made here, until the runtime and its save queue let it go: their saves are not the world's. */
@@ -251,11 +254,12 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     private long opened, retired, rebuilt, removedRetired, graceRetired, cleared;
 
     AirflowShipRegions(ServerLevel level, AirflowRuntime runtime, AirflowSections sections,
-                       Supplier<List<Vec3>> standIns) {
+                       Supplier<List<Vec3>> standIns, Supplier<AirflowRecorder> recorder) {
         this.level = level;
         this.runtime = runtime;
         this.sections = sections;
         this.standIns = standIns;
+        this.recorder = recorder;
         HeatShips.get().watchRemovals(level, this::removed); // M9d
     }
 
@@ -286,6 +290,27 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             out.addAll(h.regions);
         }
         return Collections.unmodifiableList(out);
+    }
+
+    /** A region's id in the background dump (M9e): the negative of its own, apart from the world's tiles'. */
+    static int dumpId(Region r) {
+        return -r.id;
+    }
+
+    /**
+     * Writes the running regions into a recording just started (M9e), as built, then with the weather sent last, as
+     * the world's tiles are.
+     */
+    void snapshot(AirflowRecorder rec) {
+        for (Region r : regions()) {
+            AirflowRuntime.Slot slot = r.slot;
+            if (r.spec != null && slot != null && slot.status() == AirflowRuntime.Status.RUNNING) {
+                rec.regionBuilt(dumpId(r), r.spec, true);
+                if (!Double.isNaN(r.sentT)) {
+                    rec.weatherSent(dumpId(r), new AirflowRegionModel.Weather(r.sentT, r.sentWindX, r.sentWindZ));
+                }
+            }
+        }
     }
 
     /** The ship's first region, or null (a ship up to {@link #MAX_X}×{@link #MAX_Y}×{@link #MAX_Z} has one). */
@@ -541,6 +566,10 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
     private void retire(Region r) {
         if (r.slot != null) {
             runtime.retire(r.slot);
+            AirflowRecorder rec = recorder.get();
+            if (rec != null) {
+                rec.retired(dumpId(r)); // M9e
+            }
         }
         retired++;
     }
@@ -669,9 +698,17 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             startRebuild(h);
             return;
         }
+        AirflowRecorder rec = recorder.get();
         for (Region r : h.regions) {
             for (Object e : r.pending) {
                 r.slot.post(e);
+                if (rec != null) { // M9e
+                    if (e instanceof AirflowBatch.Change c) {
+                        rec.editSent(dumpId(r), c.x(), c.y(), c.z(), c.after());
+                    } else if (e instanceof AirflowRegionModel.SourceChange c) {
+                        rec.sourceSent(dumpId(r), c.x(), c.y(), c.z(), c.watts(), c.limit());
+                    }
+                }
             }
             r.pending.clear();
         }
@@ -919,6 +956,10 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
                 WeatherConfig.airflowNearRadius(), WeatherConfig.airflowFarGate(), mask,
                 faces == null || faces.isEmpty() ? null : faces);
         r.spec = spec;
+        AirflowRecorder rec = recorder.get();
+        if (rec != null) {
+            rec.regionBuilt(dumpId(r), spec, false); // M9e
+        }
         r.hadBodies = true; // a new build has none: the next send says so even if it is empty
         AirflowBorders.Neighbours neighbours = whole ? AirflowBorders.NONE : neighboursOf(h, spec, gen);
         return () -> {
@@ -1009,7 +1050,12 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
             r.sentWindX = a[1];
             r.sentWindZ = a[2];
             r.geometryChanged = false;
-            r.slot.post(new AirflowRegionModel.Weather(r.sentT, r.sentWindX, r.sentWindZ));
+            AirflowRegionModel.Weather sent = new AirflowRegionModel.Weather(r.sentT, r.sentWindX, r.sentWindZ);
+            r.slot.post(sent);
+            AirflowRecorder rec = recorder.get();
+            if (rec != null) {
+                rec.weatherSent(dumpId(r), sent); // M9e
+            }
         }
     }
 
@@ -1031,7 +1077,12 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
         if (!xyzw.isEmpty() || r.hadBodies) {
             r.hadBodies = !xyzw.isEmpty();
             r.bodiesSent = xyzw.size() / 4;
-            r.slot.post(new AirflowRegionModel.Bodies(xyzw.stream().mapToDouble(Double::doubleValue).toArray()));
+            double[] packed = xyzw.stream().mapToDouble(Double::doubleValue).toArray();
+            r.slot.post(new AirflowRegionModel.Bodies(packed));
+            AirflowRecorder rec = recorder.get();
+            if (rec != null) {
+                rec.bodiesSent(dumpId(r), packed); // M9e
+            }
         }
     }
 
@@ -1068,6 +1119,11 @@ public final class AirflowShipRegions implements AirflowSections.Listener {
                 e.setValue(now);
                 r.slot.post(new AirflowRegionModel.SourceChange(p.getX() - r.x0, p.getY() - r.y0, p.getZ() - r.z0,
                         now.watts(), now.limit()));
+                AirflowRecorder rec = recorder.get();
+                if (rec != null) {
+                    rec.sourceSent(dumpId(r), p.getX() - r.x0, p.getY() - r.y0, p.getZ() - r.z0, now.watts(),
+                            now.limit()); // M9e
+                }
             }
         }
     }

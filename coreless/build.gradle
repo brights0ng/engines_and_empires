@@ -1,5 +1,6 @@
 // Updated by Claude: loads Empire's required outside mods.
 // Edited by Claude (M9a): passes Meteodyne's ship scene report properties.
+// Edited by Claude (M9e): and its ship recordings' property.
 // The core-less combined run (split step 4b): the seven feature mods of the family together, without the core mod, and
 // what they require (Create for Seismic Surveyance, Sable for Sable Fixes, Deeper and Darker for Frontier, Empire's outside
 // mods), nothing else.
@@ -66,6 +67,12 @@ neoForge {
                 if (project.hasProperty('meteodyne.shipScenesSnapshots')) {
                     systemProperty 'meteodyne.shipScenesSnapshots', project.property('meteodyne.shipScenesSnapshots').toString()
                 }
+            }
+            // M9e (Claude): Meteodyne's report-only ship recordings for the lever replays (-Pmeteodyne.shipRecord);
+            // the recordings in meteodyne/build/m9e.
+            if (project.hasProperty('meteodyne.shipRecord')) {
+                systemProperty 'meteodyne.shipRecord', project.property('meteodyne.shipRecord').toString()
+                systemProperty 'meteodyne.shipRecordOutput', rootProject.file('meteodyne/build/m9e').absolutePath
             }
         }
     }

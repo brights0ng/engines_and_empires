@@ -1,4 +1,4 @@
-// Written by Claude (GreedyFluids M8c c1).
+// Written by Claude (GreedyFluids M8c c1). Edited by Claude: a ship's region is rebuilt with its OUTSIDE mask (M9e).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -240,7 +240,10 @@ class AirflowReplayTest {
         assertFalse(rows.isEmpty());
     }
 
-    /** The spec the region was built from, without its saves (and, for STILL, without wind). */
+    /**
+     * The spec the region was built from, without its saves and its tiers (and, for STILL, without wind); a ship's
+     * region (M9e) with its OUTSIDE mask.
+     */
     static AirflowRegionModel.Spec spec(AirflowBackgroundLog.Region b, Cell[] palette, Variant variant) {
         int nsx = b.nx() / 16, nsy = b.ny() / 16, nsz = b.nz() / 16;
         AirflowSections.Codes[] codes = new AirflowSections.Codes[nsx * nsy * nsz];
@@ -264,6 +267,13 @@ class AirflowReplayTest {
         AirflowCells.Table table = new AirflowCells.Table(1, palette, b.film());
         AirflowBackgroundLog.Weather w = b.weather();
         double[] wind = wind(w.windX(), w.windZ(), b.weather(), variant);
+        if (b.outside() != null) { // M9e: a ship's region, untiered
+            return new AirflowRegionModel.Spec(b.x0(), b.y0(), b.z0(), b.nx(), b.ny(), b.nz(), codes, table,
+                    w.backgroundT(), wind[0], wind[1], b.sourceCells(), b.sourceWatts(), b.sourceLimits(), null,
+                    b.tick(), w.lattice(), w.tops(), b.kappa(),
+                    dev.brights0ng.greedyfluids.refine.AdaptiveMesh3D.DEFAULT_SOURCE_VELOCITY_RADIUS, 0,
+                    dev.brights0ng.greedyfluids.region.AirRegion.FAR_GATE, b.outside());
+        }
         return new AirflowRegionModel.Spec(b.x0(), b.y0(), b.z0(), b.nx(), b.ny(), b.nz(), codes, table,
                 w.backgroundT(), wind[0], wind[1], b.sourceCells(), b.sourceWatts(),
                 b.sourceLimits(), null, b.tick(), w.lattice(), w.tops(), b.kappa());

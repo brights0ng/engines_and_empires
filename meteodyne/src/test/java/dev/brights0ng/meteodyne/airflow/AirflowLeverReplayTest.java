@@ -7,6 +7,7 @@
 // Edited by Claude (M8f f1: the far-tier levers FARR*, FARG*, FARF*, FARALL*, readers from the recording's bodies, and the
 // far tier's 30 s time-averaged error; the quiet-air floor FARQ*).
 // Edited by Claude (M8f f2: STALE* and SLOW* on a share of the 1 °C far tier's step time, decision 64).
+// Edited by Claude (M9e: SHIP, a ship's region with the tiers it was recorded with).
 package dev.brights0ng.meteodyne.airflow;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -79,6 +80,9 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  * held velocity). SLOW steps only while its share lasts and its clock is at least a step behind game time; more than
  * 10 s behind, it drops the backlog, as the runtime does. Every table scores each run as read: its field now against
  * the others' at the same game time.
+ * <p>M9e (report-only): SHIP, a ship's region as the server runs it: the near tier's radius and far gate it was
+ * recorded with (a version 2 dump; 16 blocks and 1 °C by default) and the recording's bodies as readers. DEFAULT and
+ * TWIN are the same region untiered.
  * <p>Runs only with {@code -Pmeteodyne.airflowLevers=<names, comma-separated>} (DEFAULT and TWIN always run) and
  * {@code -Pmeteodyne.airflowReplay=<background.gfbg>}, {@code -Pmeteodyne.airflowReplayRegions=<one id>}; optional
  * {@code -Pmeteodyne.airflowReplayVariants=<one input variant>} (RECORDED, or WIND with
@@ -92,14 +96,14 @@ class AirflowLeverReplayTest {
 
     enum Lever { DEFAULT, TWIN, BG, CG, CGS2, CGS4, CGS8, CGS12, CGS16, CGS24, GATE05, GATE10, EPSU1, EPSU2, HOLDFLOW,
         K0, K3, OMEGA12, FARR4, FARR0, FARG05, FARG10, FARF2, FARF4, FARALL2, FARALL4, FARQ2, FARQ4, FARQ2G10, FARQ4G10,
-        STALE75, STALE50, STALE33, SLOW75, SLOW50, SLOW33, REFTWIN, REF }
+        STALE75, STALE50, STALE33, SLOW75, SLOW50, SLOW33, SHIP, REFTWIN, REF }
 
     /** M8f f1: the near tier's radius, blocks (decision 69). */
     static final double TIER_RADIUS = 16;
 
     /** M8f f1: whether a lever reads the recording's bodies as readers (the far-tier levers; f2's run on FARG10). */
     static boolean tiered(Lever lever) {
-        return lever.name().startsWith("FAR") || f2(lever);
+        return lever.name().startsWith("FAR") || f2(lever) || lever == Lever.SHIP;
     }
 
     /** M8f f2: whether a lever runs on a share of FARG10's step time (STALE*, SLOW*). */
@@ -124,6 +128,16 @@ class AirflowLeverReplayTest {
      * on past 10 s of FARG10's work.
      */
     static final double LEDGER_SECONDS = 10;
+
+    /** M9e: the near tier's radius a tiered lever reads its readers at: SHIP's as recorded (else 16), blocks. */
+    static double radius(Lever lever, AirflowBackgroundLog.Region build) {
+        return lever == Lever.SHIP && build.nearRadius() > 0 ? build.nearRadius() : TIER_RADIUS;
+    }
+
+    /** M9e: SHIP's far gate: as recorded (else 1 °C, decision 70). */
+    static double shipGate(AirflowBackgroundLog.Region build) {
+        return build.nearRadius() > 0 && !Double.isNaN(build.farGate()) ? build.farGate() : 1.0;
+    }
 
     /** M8f f1: a Bodies send's positions (x, y, z, watts packed) as readers (x, y, z packed), region metres. */
     static double[] readers(double[] xyzw) {
@@ -362,6 +376,10 @@ class AirflowLeverReplayTest {
             }
             AirflowRegionModel m = AirflowRegionModel.build(spec);
             apply(l, m.region().mesh());
+            if (l == Lever.SHIP) { // M9e: the tiers it was recorded with
+                m.region().mesh().setFarTier(-1, shipGate(build), 1);
+                m.region().mesh().setReaders(new double[0], radius(l, build));
+            }
             runs.add(new Run(l, m));
         }
         String fireTag = "";
@@ -418,7 +436,7 @@ class AirflowLeverReplayTest {
                     anyBodies |= b.xyzw().length > 0;
                     for (Run r : runs) {
                         if (tiered(r.lever)) {
-                            r.model.region().mesh().setReaders(readers(b.xyzw()), TIER_RADIUS); // M8f f1
+                            r.model.region().mesh().setReaders(readers(b.xyzw()), radius(r.lever, build)); // M8f f1
                         }
                     }
                 }
@@ -553,6 +571,12 @@ class AirflowLeverReplayTest {
                 + "recording seconds %.0f–%.0f. Drift: |ΔT| from DEFAULT over fluid cells, °C (worst 10 s bin): volume "
                 + "mean, 99th percentile, and the mean over sheltered and partly following air. TWIN (DEFAULT with "
                 + "its remesh cadence shifted) is the noise floor.", from, startSecond + life));
+        if (build.outside() != null) { // M9e
+            out.add("");
+            out.add(String.format(Locale.ROOT, "A ship's region (M9e): recorded with the near tier's radius %.0f blocks and "
+                    + "the far gate %.2f °C; SHIP runs them, DEFAULT and TWIN run untiered.", build.nearRadius(),
+                    build.farGate()));
+        }
         out.add("");
         out.add("| Lever | Core % | × DEFAULT | Boxes | Held % | Drift mean | Drift p99 | Drift indoor mean | Error vs REF: mean "
                 + "| p99 | indoor mean |");
