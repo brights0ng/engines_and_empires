@@ -9,6 +9,7 @@
 // house assembled into a ship opening fresh (M9e).
 // Edited by Claude: the ship recordings for the lever replays, behind -Pmeteodyne.shipRecord; scenario 7, an engine
 // room warming the cabin through an open doorway (M9e, decision 19).
+// Ported by Claude: lava aboard heats the air over it, from HeatShipGameTests (M9f).
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -1155,6 +1156,69 @@ public final class AirflowShipSceneGameTests {
             }
         }
         return sum / n;
+    }
+
+    /**
+     * Ported by Claude (M9f) from HeatShipGameTests.lavaAboardCountsWithNobodyNear (weather phase 8f): lava aboard heats
+     * the air over it, hot from the region's first frames (its dynamic start). LEGACY's "with nobody near" (a ship was
+     * its own anchor) gave way to M9b's rule, a ship region runs while a player is near
+     * ({@link #aShipRegionRetiresAfterItsGraceAndAtOnceWhenRemoved}); here the test keeps it. LEGACY's lava lay on an
+     * open deck; AIRFLOW reads open deck air as outside (the background), so here the air over it is a pocket walled
+     * and roofed in stone.
+     */
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "airflow_ship_lava", timeoutTicks = 2000)
+    public static void lavaAboardHeatsTheAirOverIt(GameTestHelper helper) {
+        WindColumn before = WindSources.override();
+        WindSources.setOverride(WindColumn.uniform(0, 0));
+        AirflowShipRun.Session session = AirflowShipRun.start(helper.getLevel());
+        ServerSubLevel ship = ShipScenes.spawn(helper);
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                ShipScenes.set(ship, x, 0, z, Blocks.STONE.defaultBlockState());
+                boolean rim = x != 0 || z != 0;
+                ShipScenes.set(ship, x, 1, z, rim ? Blocks.STONE.defaultBlockState() : Blocks.LAVA.defaultBlockState());
+                ShipScenes.set(ship, x, 2, z, rim ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
+                ShipScenes.set(ship, x, 3, z, Blocks.STONE.defaultBlockState());
+            }
+        }
+        ship.updateLastPose();
+        session.ships().keepForTests(ship, true);
+        Vector3d at = new Vector3d(ship.logicalPose().position());
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                session.ships().keepForTests(ship, false);
+                ShipScenes.remove(helper, ship);
+                session.stop();
+                WindSources.setOverride(before);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0]) {
+                hold(helper, ship, at);
+            }
+            if (!done[0] && helper.getTick() >= 1990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(running(session.ships().regionOf(ship)),
+                        "waiting for the ship's region"))
+                .thenExecute(() -> {
+                    try {
+                        AirflowShipRegions.Region r = session.ships().regionOf(ship);
+                        double over = frame(helper.getLevel(), Vec3.atCenterOf(ShipScenes.plot(ship, 0, 2, 0)))
+                                - r.outsideT();
+                        Meteodyne.LOGGER.info("M9f ship lava: over the lava aboard {} (LEGACY's bar: over 5)",
+                                fmt(over));
+                        helper.assertTrue(over > 5, "hot over the lava aboard from the first frames: " + over);
+                        sound(helper, "lava aboard", r);
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
     }
 
     // ---- big ships (M9d) ----

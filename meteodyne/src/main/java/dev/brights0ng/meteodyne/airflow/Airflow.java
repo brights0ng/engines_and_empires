@@ -1,6 +1,6 @@
 // Written by Claude (GreedyFluids M7b); edited by Claude (b4: an engine override for game tests; M7e: readers; M7f f3:
 // the local-air domains are gone; AIRFLOW is the default and game-test servers run LEGACY; M8a: the rule on its own,
-// for the server-start game test).
+// for the server-start game test). Edited by Claude: game-test servers run AIRFLOW (M9f, decision 10).
 package dev.brights0ng.meteodyne.airflow;
 
 import dev.brights0ng.meteodyne.Meteodyne;
@@ -19,8 +19,8 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
  *
  * <p>Taken from {@code [heat] engine} when the server starts (server configs load just before
  * {@link ServerAboutToStartEvent}) and kept for the session, so a config edit needs a restart. LEGACY with no server.
- * AIRFLOW is the config's default (M7 part f3). A game-test server runs LEGACY whatever the config says: the legacy
- * heat tests need its regions, and the airflow game tests make their own regions ({@link #useForTests} and
+ * AIRFLOW is the config's default (M7 part f3). A game-test server runs AIRFLOW whatever the config says (M9f,
+ * decision 10), with no manager of its own: its tests make their own regions ({@link #useForTests} and
  * {@code AirflowRegions.useForTests}).
  */
 @EventBusSubscriber(modid = Meteodyne.MODID)
@@ -55,9 +55,9 @@ public final class Airflow {
                 : engine == Engine.AIRFLOW ? ": the legacy heat regions are off" : "");
     }
 
-    /** The engine a server runs: LEGACY on a game-test server, else the configured one. */
+    /** The engine a server runs: AIRFLOW on a game-test server (M9f), else the configured one. */
     static Engine choose(boolean gameTestServer, Engine configured) {
-        return gameTestServer ? Engine.LEGACY : configured;
+        return gameTestServer ? Engine.AIRFLOW : configured;
     }
 
     @SubscribeEvent

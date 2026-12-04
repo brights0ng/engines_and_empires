@@ -1,21 +1,24 @@
+// Ported by Claude (M9f): the hearth test, from LEGACY to AIRFLOW.
 package dev.brights0ng.enginesandempires.gametest;
 
 import java.util.List;
 
 import dev.brights0ng.enginesandempires.EnginesAndEmpires;
 import dev.brights0ng.enginesandempires.weather.heat.compat.MachineHeatDrivers;
+import dev.brights0ng.meteodyne.airflow.AirflowShipRun;
+import dev.brights0ng.meteodyne.airflow.AirflowSources;
+import dev.brights0ng.meteodyne.airflow.AirflowTemperatures;
 import dev.brights0ng.meteodyne.heat.world.HeatDrivers;
 import dev.brights0ng.meteodyne.heat.world.HeatPowerData;
 import dev.brights0ng.meteodyne.heat.world.HeatRadiant;
-import dev.brights0ng.meteodyne.heat.world.HeatRegion;
 import dev.brights0ng.meteodyne.heat.world.HeatTables;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.paradynelib.gametest.GameTestStructures;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -168,69 +171,83 @@ public final class HeatPlayerGameTests {
         return s.setValue(p, (Comparable) p.getValue(name).orElseThrow());
     }
 
-    @GameTest(template = SCRATCH, batch = BATCH, timeoutTicks = 200)
+    /**
+     * Ported by Claude (M9f): from LEGACY's paused region to AIRFLOW. The hearth's power is read as AIRFLOW's sources
+     * read it ({@link AirflowSources#driven}); the air beside it warms in a live tile anchored on it (a stand-in 24
+     * blocks off loads the tiles around it; the game-test server outruns the air thread, so the timeout is long). Its
+     * hot fuel is topped up each tick so it burns for as long as the tile takes.
+     */
+    @GameTest(template = SCRATCH, batch = BATCH, timeoutTicks = 20_000)
     public static void aHearthHeatsByColdSweatsControls(GameTestHelper helper) {
         if (!ModList.get().isLoaded("cold_sweat")) {
             finish(helper);
             return;
         }
-        HeatWorld w = HeatWorld.of(helper.getLevel());
-        BlockPos a = helper.absolutePos(new BlockPos(0, Y0 - 1, 0));
-        BlockPos b = helper.absolutePos(new BlockPos(6, Y0 + 3, 6));
-        int[] area = {Math.min(a.getX(), b.getX()), a.getY(), Math.min(a.getZ(), b.getZ()),
-                Math.max(a.getX(), b.getX()), b.getY(), Math.max(a.getZ(), b.getZ())};
-        w.setPaused(true);
-        w.setExtraAnchors(List.of());
-        w.setTestArea(area);
-        w.clearSaved(area);
-        w.forgetRegions();
-        try {
-            BlockPos hearth = new BlockPos(3, Y0, 3);
-            for (int x = 0; x <= 6; x++) {
-                for (int z = 0; z <= 6; z++) {
-                    helper.setBlock(new BlockPos(x, Y0 - 1, z), Blocks.STONE);
-                }
-            }
-            helper.setBlock(hearth.above(), com.momosoftworks.coldsweat.core.init.ModBlocks.HEARTH_TOP.value());
-            helper.setBlock(hearth, com.momosoftworks.coldsweat.core.init.ModBlocks.HEARTH_BOTTOM.value().defaultBlockState()
-                    .setValue(com.momosoftworks.coldsweat.common.block.HearthBottomBlock.FACING, net.minecraft.core.Direction.NORTH));
-            var be = (com.momosoftworks.coldsweat.common.blockentity.HearthBlockEntity)
-                    helper.getLevel().getBlockEntity(helper.absolutePos(hearth));
-            helper.assertTrue(be != null, "the hearth's block entity");
-            helper.assertFalse(be.isSmartEnabled(), "no smart mode where the heat simulation stands in");
-            be.checkForSmokestack();
-            be.setHotFuel(1000, true);
-            be.checkInputSignal();
-            w.runNow(1);
-            HeatRegion off = region(w, helper.absolutePos(hearth));
-            helper.assertTrue(off == null || off.sourceCount() == 0, "fuelled but switched off: no source");
-
-            // A redstone signal on its heating side (east, facing north) switches it on
-            helper.setBlock(hearth.east(), Blocks.REDSTONE_BLOCK);
-            be.checkInputSignal();
-            helper.assertTrue(be.isUsingHotFuel(), "Cold Sweat says it is using hot fuel");
-            w.runNow(60);
-            HeatRegion on = region(w, helper.absolutePos(hearth));
-            EnginesAndEmpires.LOGGER.info("heat hearth test: sources {}", on == null ? -1 : on.sourceCount());
-            helper.assertTrue(on != null && on.sourceCount() > 0, "heating: the hearth is a source");
-            BlockPos beside = helper.absolutePos(hearth.west());
-            double warm = w.offsetAt(beside.getX() + 0.5, beside.getY() + 0.5, beside.getZ() + 0.5);
-            helper.assertTrue(warm > 0.5, "the air beside it warms: " + warm);
-        } finally {
-            w.forgetRegions();
-            w.clearSaved(area);
-            w.setTestArea(null);
-            w.setPaused(false);
-        }
-        finish(helper);
-    }
-
-    private static HeatRegion region(HeatWorld w, BlockPos abs) {
-        for (HeatRegion r : w.regions()) {
-            if (r.contains(abs.getX(), abs.getY(), abs.getZ())) {
-                return r;
+        ServerLevel level = helper.getLevel();
+        BlockPos hearth = new BlockPos(3, Y0, 3);
+        for (int x = 0; x <= 6; x++) {
+            for (int z = 0; z <= 6; z++) {
+                helper.setBlock(new BlockPos(x, Y0 - 1, z), Blocks.STONE);
             }
         }
-        return null;
+        helper.setBlock(hearth.above(), com.momosoftworks.coldsweat.core.init.ModBlocks.HEARTH_TOP.value());
+        helper.setBlock(hearth, com.momosoftworks.coldsweat.core.init.ModBlocks.HEARTH_BOTTOM.value().defaultBlockState()
+                .setValue(com.momosoftworks.coldsweat.common.block.HearthBottomBlock.FACING, net.minecraft.core.Direction.NORTH));
+        BlockPos abs = helper.absolutePos(hearth);
+        var be = (com.momosoftworks.coldsweat.common.blockentity.HearthBlockEntity) level.getBlockEntity(abs);
+        helper.assertTrue(be != null, "the hearth's block entity");
+        helper.assertFalse(be.isSmartEnabled(), "no smart mode where the heat simulation stands in");
+        be.checkForSmokestack();
+        be.setHotFuel(1000, true);
+        be.checkInputSignal();
+        helper.assertTrue(AirflowSources.driven(level.getBlockState(abs)), "the hearth is a driven source");
+        AirflowSources.Power off = AirflowSources.driven(level, abs, level.getBlockState(abs));
+        helper.assertTrue(off.isNone(), "fuelled but switched off: no source: " + off);
+
+        // A redstone signal on its heating side (east, facing north) switches it on
+        helper.setBlock(hearth.east(), Blocks.REDSTONE_BLOCK);
+        be.checkInputSignal();
+        helper.assertTrue(be.isUsingHotFuel(), "Cold Sweat says it is using hot fuel");
+        AirflowSources.Power on = AirflowSources.driven(level, abs, level.getBlockState(abs));
+        EnginesAndEmpires.LOGGER.info("M9f hearth: switched on, {} W", on.watts());
+        helper.assertTrue(on.watts() > 0, "heating: the hearth is a source: " + on);
+
+        Vec3 middle = Vec3.atCenterOf(abs);
+        BlockPos beside = abs.west();
+        AirflowShipRun.Session session = AirflowShipRun.start(level);
+        session.anchorAt(middle);
+        session.standIn("hearth", middle.add(24, -0.5, 0));
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                session.removeStandIn("hearth");
+                session.stop();
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0]) {
+                be.setHotFuel(1000, true);
+            }
+            if (!done[0] && helper.getTick() >= 19_990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    AirflowTemperatures.Reading r = AirflowTemperatures.at(level, beside.getX() + 0.5,
+                            beside.getY() + 0.5, beside.getZ() + 0.5);
+                    helper.assertTrue(r != null && r.source() == AirflowTemperatures.Source.LIVE,
+                            "waiting for the hearth's live tile");
+                    double warm = AirflowTemperatures.offset(level, Vec3.atCenterOf(beside));
+                    helper.assertTrue(warm > 0.5, "waiting for the air beside it to warm: " + warm);
+                })
+                .thenExecute(() -> {
+                    double warm = AirflowTemperatures.offset(level, Vec3.atCenterOf(beside));
+                    EnginesAndEmpires.LOGGER.info("M9f hearth: the air beside it {} at tick {} (LEGACY's bar: over 0.5)",
+                            warm, helper.getTick());
+                    cleanup.run();
+                    finish(helper);
+                });
     }
 }

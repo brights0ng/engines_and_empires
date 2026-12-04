@@ -1,5 +1,6 @@
 // Written by Claude (GreedyFluids M9a).
 // Edited by Claude (M9a): S3's hold under S1's room A; its cheap test also checks room A's region.
+// Edited by Claude (M9f): the cheap tests ported to AIRFLOW; LEGACY's reference runs dropped.
 package dev.brights0ng.meteodyne.sable.gametest;
 
 import java.io.IOException;
@@ -23,10 +24,11 @@ import dev.brights0ng.meteodyne.airflow.AirflowPartialCount.Entry;
 import dev.brights0ng.meteodyne.airflow.AirflowPartialCount.Face;
 import dev.brights0ng.meteodyne.airflow.AirflowPartialCount.Tally;
 import dev.brights0ng.meteodyne.airflow.AirflowShapeRule;
+import dev.brights0ng.meteodyne.airflow.AirflowRuntime;
+import dev.brights0ng.meteodyne.airflow.AirflowShipRegions;
+import dev.brights0ng.meteodyne.airflow.AirflowShipRun;
 import dev.brights0ng.meteodyne.airflow.AirflowSources;
 import dev.brights0ng.meteodyne.heat.scan.ScanFormat;
-import dev.brights0ng.meteodyne.heat.world.HeatRegion;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Box;
 import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Kind;
 import dev.brights0ng.meteodyne.sable.gametest.ShipScenes.Room;
@@ -35,6 +37,9 @@ import dev.brights0ng.meteodyne.wind.WindSources;
 import dev.brights0ng.paradynelib.gametest.GameTestStructures;
 import dev.brights0ng.paradynelib.wind.WindColumn;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
+import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
@@ -67,148 +72,142 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 /**
- * GreedyFluids M9a: the test ships ({@link ShipScenes}) under LEGACY, as the reference AIRFLOW on ships (part b) is
- * read against.
+ * GreedyFluids M9a: the test ships ({@link ShipScenes}). M9f moved the cheap tests to AIRFLOW and dropped LEGACY's
+ * reference runs.
  * <ul>
- *   <li>Always on, one cheap test per scene: it builds, and LEGACY gives its source rooms a region on that ship (S3:
- *       room A over the hold; and its chests hold bread and its hatch is shut).</li>
- *   <li>Report-only, with {@code -Pmeteodyne.shipScenes} (a generator that makes nothing without it): every scene
- *       in every flight state (moored, cruising at 4 and 12 m/s, turning, in a hangar) runs LEGACY for 10 minutes of
- *       game time and writes {@code legacy-<scene>-<state>.json} (each room's mean offset over its air cells, S2's
- *       hatch room minus its closed room, S3's hold, the ship's air); and d2, the partial blocks at air/solid faces
+ *   <li>Always on, one cheap test per scene: it builds, its AIRFLOW regions run, and each source warms the air beside
+ *       it (S3: and its chest holds bread and its hatch is shut).</li>
+ *   <li>Report-only, with {@code -Pmeteodyne.shipScenes} (a generator that makes nothing without it): d2, the partial
+ *       blocks at air/solid faces
  *       ({@link AirflowPartialCount}) on the scenes ({@code d2-ships.txt}) and on the scanner snapshots in
  *       {@code -Pmeteodyne.shipScenesSnapshots} ({@code d2-snapshots.txt}). Reports go to
  *       {@code meteodyne.shipScenesOutput} (meteodyne's {@code build/m9a}). They pass once written.</li>
  * </ul>
- * Needs Sable: registered by {@code MeteodyneSable} only when Sable is loaded, as {@link HeatShipGameTests}.
+ * Needs Sable: registered by {@code MeteodyneSable} only when Sable is loaded.
  */
 @PrefixGameTestTemplate(false)
 public final class ShipSceneGameTests {
 
     private static final String SCRATCH = GameTestStructures.EMPTY;
     private static final String TEMPLATE = Meteodyne.MODID + ":" + GameTestStructures.EMPTY;
-    /** Game time each report state runs, s (10 minutes). */
-    private static final double SECONDS = 600;
-    /** The turn: 12 m/s swung 90 degrees over this many seconds, in one-second steps. */
-    private static final int TURN_SECONDS = 10;
+    // ---- always on: each scene builds, and AIRFLOW warms its source rooms (M9f) ----
 
-    /** The flight states. */
-    enum State {
-        MOORED("moored", 0),
-        CRUISE4("cruise4", 4),
-        CRUISE12("cruise12", 12),
-        TURNING("turning", 12),
-        HANGAR("hangar", 12);
+    /** Game time the offline copy steps before its source rooms are read, s. */
+    private static final double WARM_SECONDS = 60;
+    /** The least the warmest air beside each source rises in that time, C (M9f measured 18.95 to 37.38). */
+    private static final double SOURCE_WARMS = 5;
 
-        final String id;
-        final double speed;
-
-        State(String id, double speed) {
-            this.id = id;
-            this.speed = speed;
-        }
-    }
-
-    // ---- the heat world (HeatShipGameTests' pattern) ----
-
-    /** Pauses the live tick and plans only inside the ship's plot. */
-    private static HeatWorld world(GameTestHelper helper, ServerSubLevel ship) {
-        ServerLevel level = helper.getLevel();
-        HeatWorld w = HeatWorld.of(level);
-        ChunkPos min = ship.getPlot().getChunkMin();
-        ChunkPos max = ship.getPlot().getChunkMax();
-        int[] area = {min.getMinBlockX(), level.getMinBuildHeight(), min.getMinBlockZ(), max.getMaxBlockX(),
-                level.getMaxBuildHeight() - 1, max.getMaxBlockZ()};
-        w.setPaused(true);
-        w.setExtraAnchors(List.of());
-        w.setTestArea(area);
-        w.forgetRegions();
-        return w;
-    }
-
-    private static void done(HeatWorld w) {
-        w.forgetRegions();
-        w.setTestArea(null);
-        w.setExtraAnchors(List.of());
-        w.setPaused(false);
-    }
-
-    private static HeatRegion regionAt(HeatWorld w, BlockPos p) {
-        for (HeatRegion r : w.regions()) {
-            if (r.contains(p.getX(), p.getY(), p.getZ())) {
-                return r;
-            }
-        }
-        return null;
-    }
-
-    /** A room's mean offset over its air cells, C. */
-    private static double mean(HeatWorld w, ServerSubLevel ship, Box in) {
-        double sum = 0;
-        int n = 0;
-        for (int y = in.y0(); y <= in.y1(); y++) {
-            for (int z = in.z0(); z <= in.z1(); z++) {
-                for (int x = in.x0(); x <= in.x1(); x++) {
-                    if (ShipScenes.isAir(ship, x, y, z)) {
-                        BlockPos p = ShipScenes.plot(ship, x, y, z);
-                        sum += w.offsetAt(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5);
-                        n++;
-                    }
-                }
-            }
-        }
-        return n == 0 ? Double.NaN : sum / n;
-    }
-
-    // ---- always on: each scene builds, and LEGACY warms its source rooms ----
-
-    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s1", timeoutTicks = 200)
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s1", timeoutTicks = 2000)
     public static void s1CabinAirshipBuildsAndWarmsItsSourceRoom(GameTestHelper helper) {
         cheap(helper, Kind.S1_CABIN);
     }
 
-    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s2", timeoutTicks = 200)
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s2", timeoutTicks = 2000)
     public static void s2EngineRoomBuildsAndWarmsItsSourceRoom(GameTestHelper helper) {
         cheap(helper, Kind.S2_ENGINE);
     }
 
-    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s3", timeoutTicks = 200)
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s3", timeoutTicks = 2000)
     public static void s3CargoHoldBuildsWithBreadAndAShutHatch(GameTestHelper helper) {
         cheap(helper, Kind.S3_HOLD);
     }
 
-    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s4", timeoutTicks = 200)
+    @GameTest(templateNamespace = Meteodyne.MODID, template = SCRATCH, batch = "ship_scene_s4", timeoutTicks = 2000)
     public static void s4LargeShipBuildsAndWarmsItsSourceRooms(GameTestHelper helper) {
         cheap(helper, Kind.S4_LARGE);
     }
 
+    /**
+     * Ported by Claude (M9f, from M9a's LEGACY check): the scene builds, its ship's AIRFLOW regions run, and each
+     * source warms the air beside it in a copy of the region holding it, stepped {@link #WARM_SECONDS} (S3: and its
+     * chest holds bread and its hatch is shut). The ship is held still, and S4 loaded, as AirflowShipSceneGameTests hold theirs.
+     */
     private static void cheap(GameTestHelper helper, Kind kind) {
+        ServerLevel level = helper.getLevel();
+        WindColumn before = WindSources.override();
+        WindSources.setOverride(WindColumn.uniform(0, 0));
+        AirflowShipRun.Session session = AirflowShipRun.start(level);
         Scene scene = ShipScenes.build(helper, kind);
         ServerSubLevel ship = scene.ship();
-        HeatWorld w = world(helper, ship);
-        try {
-            w.runNow(1);
-            for (BlockPos src : scene.sources()) {
-                HeatRegion r = regionAt(w, ShipScenes.plot(ship, src.getX(), src.getY(), src.getZ()));
-                helper.assertTrue(r != null && r.ship() == ship && r.sourceCount() > 0,
-                        kind.id + ": LEGACY gives the source at " + src + " a region on its ship");
-            }
-            if (kind == Kind.S3_HOLD) {
-                BlockPos h = ShipScenes.S3_HATCH;
-                BlockState hatch = ShipScenes.get(ship, h.getX(), h.getY(), h.getZ());
-                helper.assertTrue(hatch.getBlock() instanceof TrapDoorBlock && !hatch.getValue(TrapDoorBlock.OPEN),
-                        "s3-hold: the hatch is a shut trapdoor: " + hatch);
-                var be = ship.getPlot().getEmbeddedLevelAccessor().getBlockEntity(ShipScenes.S3_CHEST);
-                helper.assertTrue(be instanceof Container c && c.getItem(0).is(Items.BREAD),
-                        "s3-hold: the chest holds bread");
-            }
-            Meteodyne.LOGGER.info("ship scene {}: built, {} source(s), {} region(s)", kind.id, scene.sources().size(),
-                    w.regions().size());
-        } finally {
-            done(w);
-            ShipScenes.remove(helper, ship);
+        session.ships().keepForTests(ship, true);
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (kind == Kind.S4_LARGE) { // held loaded, as the M9d tests hold it (its hull outruns the test cell's chunks)
+            container.addForceLoadTicket(ship, SubLevelLoadingTicketType.COMMAND_FORCED, net.minecraft.util.Unit.INSTANCE);
         }
-        helper.succeed();
+        org.joml.Vector3d at = new org.joml.Vector3d(ship.logicalPose().position());
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                if (kind == Kind.S4_LARGE) {
+                    container.removeForceLoadTicket(ship, SubLevelLoadingTicketType.COMMAND_FORCED,
+                            net.minecraft.util.Unit.INSTANCE);
+                }
+                session.ships().keepForTests(ship, false);
+                ShipScenes.remove(helper, ship);
+                session.stop();
+                WindSources.setOverride(before);
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0] && !ship.isRemoved()) {
+                container.physicsSystem().getPipeline().resetVelocity(ship);
+                container.physicsSystem().getPhysicsHandle(ship).teleport(at, new org.joml.Quaterniond());
+            }
+            if (!done[0] && helper.getTick() >= 1990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    List<AirflowShipRegions.Region> rs = session.ships().regionsOf(ship);
+                    helper.assertTrue(!rs.isEmpty() && rs.stream().allMatch(ShipSceneGameTests::running),
+                            "waiting for the ship's regions to run: " + rs.size());
+                })
+                .thenExecute(() -> {
+                    try {
+                        StringBuilder line = new StringBuilder();
+                        for (BlockPos src : scene.sources()) {
+                            BlockPos p = ShipScenes.plot(ship, src.getX(), src.getY(), src.getZ());
+                            AirflowShipRegions.Region r = session.ships().regionAt(p.getX() + 0.5, p.getY() + 0.5,
+                                    p.getZ() + 0.5);
+                            helper.assertTrue(r != null && running(r),
+                                    kind.id + ": AIRFLOW runs a region on its ship over the source at " + src);
+                            AirflowShipRun run = AirflowShipRun.of(r, 0, 0).until(WARM_SECONDS);
+                            double warm = Double.NEGATIVE_INFINITY;
+                            for (Direction d : Direction.values()) {
+                                BlockPos q = p.relative(d);
+                                if (ShipScenes.isAir(ship, src.getX() + d.getStepX(), src.getY() + d.getStepY(),
+                                        src.getZ() + d.getStepZ()) && r.contains(q.getX(), q.getY(), q.getZ())) {
+                                    warm = Math.max(warm, run.t(q) - run.background());
+                                }
+                            }
+                            line.append(' ').append(src.toShortString()).append('=').append(fmt(warm));
+                            helper.assertTrue(warm > SOURCE_WARMS, kind.id + ": the source at " + src
+                                    + " warms the air beside it in " + WARM_SECONDS + " s: " + warm);
+                        }
+                        if (kind == Kind.S3_HOLD) {
+                            BlockPos h = ShipScenes.S3_HATCH;
+                            BlockState hatch = ShipScenes.get(ship, h.getX(), h.getY(), h.getZ());
+                            helper.assertTrue(hatch.getBlock() instanceof TrapDoorBlock && !hatch.getValue(TrapDoorBlock.OPEN),
+                                    "s3-hold: the hatch is a shut trapdoor: " + hatch);
+                            var be = ship.getPlot().getEmbeddedLevelAccessor().getBlockEntity(ShipScenes.S3_CHEST);
+                            helper.assertTrue(be instanceof Container c && c.getItem(0).is(Items.BREAD),
+                                    "s3-hold: the chest holds bread");
+                        }
+                        Meteodyne.LOGGER.info("M9f ship scene {}: built, {} source(s), {} region(s); warmest air beside each "
+                                + "source after {} s:{}", kind.id, scene.sources().size(),
+                                session.ships().regionsOf(ship).size(), WARM_SECONDS, line);
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    private static boolean running(AirflowShipRegions.Region r) {
+        return r != null && r.slot() != null && r.slot().status() == AirflowRuntime.Status.RUNNING
+                && r.slot().steps() >= 2 && !r.rebuilding();
     }
 
     // ---- report-only ----
@@ -220,13 +219,6 @@ public final class ShipSceneGameTests {
         if (System.getProperty("meteodyne.shipScenes") == null) {
             return out;
         }
-        for (Kind kind : Kind.values()) {
-            for (State state : State.values()) {
-                String name = (kind.id + "_" + state.id).replace('-', '_');
-                out.add(new TestFunction("ship_scene_report_" + name, "shipscenegametests.legacy_" + name, TEMPLATE,
-                        2400, 0, true, h -> legacy(h, kind, state)));
-            }
-        }
         out.add(new TestFunction("ship_scene_report_d2", "shipscenegametests.d2", TEMPLATE, 2400, 0, true,
                 ShipSceneGameTests::d2));
         return out;
@@ -236,122 +228,6 @@ public final class ShipSceneGameTests {
         Path dir = Path.of(System.getProperty("meteodyne.shipScenesOutput", "build/m9a"));
         Files.createDirectories(dir);
         return dir;
-    }
-
-    /** One scene in one flight state: LEGACY for 10 minutes of game time, then the report. */
-    private static void legacy(GameTestHelper helper, Kind kind, State state) {
-        WindColumn before = WindSources.override();
-        Scene scene = ShipScenes.build(helper, kind);
-        ServerSubLevel ship = scene.ship();
-        HeatWorld w = world(helper, ship);
-        int[] roof = null;
-        try {
-            if (state == State.HANGAR) {
-                roof = hangar(helper, ship);
-            }
-            if (state == State.TURNING) {
-                for (int i = 0; i < TURN_SECONDS; i++) {
-                    double a = Math.toRadians(90.0 * (i + 0.5) / TURN_SECONDS);
-                    WindSources.setOverride(WindColumn.uniform(state.speed * Math.cos(a), state.speed * Math.sin(a)));
-                    w.runNow(1);
-                }
-                WindSources.setOverride(WindColumn.uniform(0, state.speed));
-                w.runNow(SECONDS - TURN_SECONDS);
-            } else {
-                WindSources.setOverride(WindColumn.uniform(state.speed, 0));
-                w.runNow(SECONDS);
-            }
-
-            Map<String, Double> rooms = new LinkedHashMap<>();
-            for (Room r : scene.rooms()) {
-                rooms.put(r.name(), mean(w, ship, r.inside()));
-            }
-            HeatWorld.ShipAir air = w.shipAir(ship);
-            int regions = 0;
-            double peak = 0;
-            for (HeatRegion r : w.regions()) {
-                if (r.ship() == ship) {
-                    regions++;
-                    if (r.published() != null) {
-                        peak = Math.max(peak, r.published().maxMagnitude());
-                    }
-                }
-            }
-
-            JsonObject json = new JsonObject();
-            json.addProperty("scene", kind.id);
-            json.addProperty("state", state.id);
-            json.addProperty("engine", "LEGACY");
-            json.addProperty("seconds", SECONDS);
-            JsonObject wind = new JsonObject();
-            WindColumn now = WindSources.override();
-            wind.addProperty("x", now.surfaceX());
-            wind.addProperty("z", now.surfaceZ());
-            json.add("windOverrideAtEnd", wind);
-            JsonObject roomJson = new JsonObject();
-            rooms.forEach((k, v) -> roomJson.addProperty(k, round(v)));
-            json.add("roomMeanOffsetC", roomJson);
-            if (scene.hatchRoom() != null) {
-                json.addProperty("hatchMinusClosedC", round(rooms.get(scene.hatchRoom()) - rooms.get(scene.closedRoom())));
-            }
-            if (scene.hold() != null) {
-                json.addProperty("holdMeanC", round(rooms.get(scene.hold())));
-            }
-            JsonObject shipAir = new JsonObject();
-            shipAir.addProperty("windX", round(air.windX()));
-            shipAir.addProperty("windZ", round(air.windZ()));
-            shipAir.addProperty("roofed", air.roofed());
-            shipAir.addProperty("near", air.near());
-            JsonArray centre = new JsonArray();
-            centre.add(round(air.worldCentre().x));
-            centre.add(round(air.worldCentre().y));
-            centre.add(round(air.worldCentre().z));
-            shipAir.add("worldCentre", centre);
-            json.add("shipAir", shipAir);
-            json.addProperty("regionsOnShip", regions);
-            json.addProperty("peakOffsetC", round(peak));
-
-            Path file = output().resolve("legacy-" + kind.id + "-" + state.id + ".json");
-            Files.writeString(file, new GsonBuilder().setPrettyPrinting().serializeSpecialFloatingPointValues().create().toJson(json) + "\n");
-            StringBuilder line = new StringBuilder();
-            rooms.forEach((k, v) -> line.append(' ').append(k).append('=').append(fmt(v)));
-            if (scene.hatchRoom() != null) {
-                line.append(" hatch-closed=").append(fmt(rooms.get(scene.hatchRoom()) - rooms.get(scene.closedRoom())));
-            }
-            Meteodyne.LOGGER.info("M9a LEGACY {} {}:{} | shipAir wind {},{} roofed {} | {} region(s), peak {}", kind.id,
-                    state.id, line, fmt(air.windX()), fmt(air.windZ()), air.roofed(), regions, fmt(peak));
-        } catch (IOException e) {
-            helper.fail("ship scene report: " + e);
-        } finally {
-            WindSources.setOverride(before);
-            if (roof != null) {
-                for (int x = roof[0]; x <= roof[2]; x++) {
-                    for (int z = roof[1]; z <= roof[3]; z++) {
-                        helper.getLevel().setBlock(new BlockPos(x, roof[4], z), Blocks.AIR.defaultBlockState(), 2);
-                    }
-                }
-            }
-            done(w);
-            ShipScenes.remove(helper, ship);
-        }
-        helper.succeed();
-    }
-
-    /**
-     * A world roof over the whole ship (a hangar), 3 blocks above its top, as {@code aShipFeelsTheWindAndAHangarRoofsIt}
-     * builds it. Returns {x0, z0, x1, z1, y} to clear it.
-     */
-    private static int[] hangar(GameTestHelper helper, ServerSubLevel ship) {
-        BoundingBox3dc b = ship.boundingBox();
-        int y = (int) Math.ceil(b.maxY()) + 3;
-        int x0 = (int) Math.floor(b.minX()) - 2, z0 = (int) Math.floor(b.minZ()) - 2;
-        int x1 = (int) Math.ceil(b.maxX()) + 2, z1 = (int) Math.ceil(b.maxZ()) + 2;
-        for (int x = x0; x <= x1; x++) {
-            for (int z = z0; z <= z1; z++) {
-                helper.getLevel().setBlock(new BlockPos(x, y, z), Blocks.STONE.defaultBlockState(), 2);
-            }
-        }
-        return new int[] {x0, z0, x1, z1, y};
     }
 
     // ---- d2 ----

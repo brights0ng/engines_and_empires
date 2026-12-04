@@ -5,12 +5,12 @@ import dev.brights0ng.frontier.incursion.Incursion;
 import dev.brights0ng.frontier.incursion.Incursions;
 import dev.brights0ng.frontier.incursion.ThumperAccess;
 import dev.brights0ng.meteodyne.WeatherOwnership;
+import dev.brights0ng.meteodyne.airflow.AirflowTemperatures;
 import dev.brights0ng.meteodyne.climate.Baseline;
 import dev.brights0ng.meteodyne.climate.Climate;
 import dev.brights0ng.meteodyne.climate.MeteodyneTemperature;
 import dev.brights0ng.meteodyne.climate.Temperature;
 import dev.brights0ng.meteodyne.climate.UndergroundProbe;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.rain.WeatherConfig;
 import dev.brights0ng.meteodyne.sky.MeteodyneStorms;
 import dev.brights0ng.meteodyne.wind.WindSources;
@@ -136,9 +136,13 @@ public final class ProviderWiringGameTests {
         return s.dailyMean() - s.anomaly();
     }
 
+    // Edited by Claude: the room read through AIRFLOW's reader, LEGACY's being gone (M9f).
     private static double room(ServerLevel level, Vec3 at) {
-        HeatWorld heat = HeatWorld.of(level);
-        return heat != null && WeatherConfig.heat().enabled() ? heat.roomAt(at) : 0;
+        if (!WeatherConfig.heat().enabled()) {
+            return 0;
+        }
+        double a = AirflowTemperatures.offset(level, at);
+        return Double.isNaN(a) ? 0 : a;
     }
 
     private static void same(GameTestHelper helper, String what, double expected, double actual) {

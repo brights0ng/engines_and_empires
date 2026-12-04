@@ -1,5 +1,5 @@
 // Written by Claude (M9b). Edited by Claude: bodies, and stand-ins for the live region (M9c); saves; a big ship's
-// regions stepped together, their borders read from each other (M9d); world tiles anchored for a test, and recorded (M9e).
+// regions stepped together, their borders read from each other (M9d); world tiles anchored for a test, and recorded (M9e); stops back on AIRFLOW (M9f).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.List;
@@ -70,7 +70,7 @@ public final class AirflowShipRun {
             return AirflowView.build(regions);
         }
 
-        /** Stops the manager and the air thread; the engine back to LEGACY. */
+        /** Stops the manager and the air thread; the engine back to AIRFLOW, a game-test server's (M9f). */
         public void stop() {
             if (stopped) {
                 return;
@@ -81,7 +81,7 @@ public final class AirflowShipRun {
             if (opened) {
                 AirflowSections.close(regions.level());
             }
-            Airflow.useForTests(Airflow.Engine.LEGACY);
+            Airflow.useForTests(Airflow.Engine.AIRFLOW); // M9f: a game-test server's engine
         }
     }
 
