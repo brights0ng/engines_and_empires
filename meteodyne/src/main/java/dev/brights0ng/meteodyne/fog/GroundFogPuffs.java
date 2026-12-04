@@ -15,13 +15,16 @@ import java.util.List;
 public final class GroundFogPuffs {
 
     /** Blocks between puffs. */
-    public static final double SPACING = 10;
+    public static final double SPACING = 6;
     /** How far from the camera puffs are laid out, blocks. */
     public static final double RADIUS = 96;
     /** The most puffs laid out. */
-    public static final int MAX = 700;
-    /** A puff's opacity in the thickest fog (overlapping puffs build it up). */
-    static final double ALPHA = 0.28;
+    public static final int MAX = 2500;
+    /** A puff's opacity in the thickest fog (overlapping puffs build it up). Bright 2026-12-04: far too sparse. */
+    static final double ALPHA = 0.4;
+    /** Blocks of fog depth per extra layer of puffs, and the most layers. */
+    static final double LAYER_DEPTH = 9;
+    static final int MAX_LAYERS = 3;
     /** Over how many blocks below the top puffs thin to nothing. */
     static final double TOP_FADE = 5;
 
@@ -66,15 +69,19 @@ public final class GroundFogPuffs {
                 if (depth < 2) {
                     continue;
                 }
-                int layers = depth > 16 ? 2 : 1;
+                int layers = (int) Math.max(1, Math.min(MAX_LAYERS, Math.ceil(depth / LAYER_DEPTH)));
                 for (int j = 0; j < layers; j++) {
                     double u = unit(h, 3 + j);
-                    double size = Math.min(4 + 5 * unit(h, 5 + j), 0.5 * depth + 2);
+                    // Wide, flat-lying haze: half-sizes 8-16 blocks, smaller where the fog is shallow.
+                    double size = Math.min(8 + 8 * unit(h, 5 + j), 0.6 * depth + 4);
                     double y = Math.min(g + size * 0.6 + (depth - size) * (j + u) / layers, top - 1);
+                    y = Math.max(y, g + 1);
+                    // Don't let a wide puff stand far out of the fog's top.
+                    size = Math.min(size, 1.2 * (top - y) + 3);
                     double phase = unit(h, 7 + j) * Math.PI * 2;
                     double breathe = 0.75 + 0.25 * Math.sin(time * 0.004 + phase);
                     double toTop = smooth((top - y) / TOP_FADE);
-                    double alpha = ALPHA * Math.min(1, density * 1.4) * breathe * toTop;
+                    double alpha = ALPHA * Math.pow(Math.min(1, density), 0.7) * breathe * toTop;
                     if (alpha <= 0.004) {
                         continue;
                     }
