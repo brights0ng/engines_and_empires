@@ -6,16 +6,16 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import dev.brights0ng.meteodyne.airflow.AirflowSections;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.heat.scan.ScanRecorder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
- * Edited by Claude; edited by Claude (airflow section hook, GreedyFluids M7b b2).
- * Tells the heat simulation (weather phase 8f-2) about every block change in a loaded chunk: its source index and its
- * regions' blocks, and the airflow section cache. Block place and break events would miss explosions, pistons,
+ * Edited by Claude; edited by Claude (airflow section hook, GreedyFluids M7b b2); edited by Claude (LEGACY's hook
+ * gone, M9f).
+ * Tells the heat simulation about every block change in a loaded chunk: the scan recorder and the airflow section
+ * cache. Block place and break events would miss explosions, pistons,
  * {@code /fill} and Create contraptions assembling and disassembling; everything goes through here. Split from
  * Frontier's {@code LevelChunkFrontierMixin} (split seam S4); Mixin merges both injections into the same method.
  *
@@ -32,7 +32,6 @@ public abstract class LevelChunkHeatMixin {
             return;
         }
         ScanRecorder.blockChanged((LevelChunk) (Object) this, pos, before, state);
-        HeatWorld.onBlockChanged((LevelChunk) (Object) this, pos, before, state);
         AirflowSections.blockChanged((LevelChunk) (Object) this, pos, state);
     }
 }

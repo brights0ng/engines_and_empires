@@ -1,9 +1,9 @@
+// Edited by Claude: the legacy heat view is gone (M9f).
 // Updated by ChatGPT: register the persistent coupled-field view.
 // Edited by Claude: registered airflow's debug view (GreedyFluids M7d); removed the coupled-field view (M7f f3).
 package dev.brights0ng.meteodyne;
 
 import dev.brights0ng.meteodyne.cloud.client.CloudClient;
-import dev.brights0ng.meteodyne.heat.world.client.HeatViewClient;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -27,8 +27,6 @@ public final class MeteodyneClient {
     private static void init(IEventBus modEventBus, ModContainer container) {
         // The voxel cloud renderer: draws Project Atmosphere's clouds (a CLIENT config of its own)
         CloudClient.init(modEventBus, container);
-        // The heat simulation's debug view (/meteodyne heat show)
-        NeoForge.EVENT_BUS.addListener(HeatViewClient::onRenderStage);
         // Airflow's debug view (/meteodyne airflow show)
         NeoForge.EVENT_BUS.addListener(dev.brights0ng.meteodyne.airflow.client.AirflowViewClient::onRenderStage);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) ->

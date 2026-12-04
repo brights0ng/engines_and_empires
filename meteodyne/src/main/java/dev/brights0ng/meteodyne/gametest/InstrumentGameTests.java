@@ -1,12 +1,13 @@
 // Written by ChatGPT.
+// Ported by Claude (M9f): the heated-room thermometer test, from LEGACY to a live AIRFLOW tile.
 package dev.brights0ng.meteodyne.gametest;
 
-import java.util.List;
 import com.mojang.serialization.JsonOps;
 import io.netty.buffer.Unpooled;
 import dev.brights0ng.meteodyne.Meteodyne;
 import dev.brights0ng.meteodyne.climate.MeteodyneTemperature;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
+import dev.brights0ng.meteodyne.airflow.AirflowShipRun;
+import dev.brights0ng.meteodyne.airflow.AirflowTemperatures;
 import dev.brights0ng.meteodyne.instrument.*;
 import dev.brights0ng.paradynelib.gametest.GameTestStructures;
 import net.minecraft.core.BlockPos;
@@ -161,42 +162,67 @@ public final class InstrumentGameTests {
         helper.succeed();
     }
 
-    @GameTest(template = TEMPLATE, batch = "instrument_heated_room", timeoutTicks = 200)
+    /**
+     * Ported by Claude (M9f): from LEGACY's paused region stepped 600 s to a live AIRFLOW tile anchored on the room
+     * (a stand-in 24 blocks off loads the tiles around it), read once the room is warm; the game-test server outruns
+     * the air thread, so the timeout is long.
+     */
+    @GameTest(template = TEMPLATE, batch = "instrument_heated_room", timeoutTicks = 20_000)
     public static void aThermometerReadsRoomAirWithoutRadiantHeat(GameTestHelper helper) {
-        HeatWorld heat = HeatWorld.of(helper.getLevel());
-        BlockPos a = helper.absolutePos(BlockPos.ZERO), b = helper.absolutePos(new BlockPos(6, 6, 6));
-        int[] area = {a.getX(), a.getY(), a.getZ(), b.getX(), b.getY(), b.getZ()};
-        heat.setPaused(true);
-        heat.setTestArea(area);
-        heat.setExtraAnchors(List.of());
-        heat.clearSaved(area);
-        heat.forgetRegions();
-        try {
-            for (int x = 0; x <= 6; x++) {
-                for (int y = 0; y <= 4; y++) {
-                    for (int z = 0; z <= 6; z++) {
-                        boolean wall = x == 0 || x == 6 || y == 0 || y == 4 || z == 0 || z == 6;
-                        helper.setBlock(new BlockPos(x, y, z), wall ? Blocks.STONE : Blocks.AIR);
-                    }
+        var level = helper.getLevel();
+        for (int x = 0; x <= 6; x++) {
+            for (int y = 0; y <= 4; y++) {
+                for (int z = 0; z <= 6; z++) {
+                    boolean wall = x == 0 || x == 6 || y == 0 || y == 4 || z == 0 || z == 6;
+                    helper.setBlock(new BlockPos(x, y, z), wall ? Blocks.STONE : Blocks.AIR);
                 }
             }
-            helper.setBlock(new BlockPos(3, 1, 2), Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, true));
-            var sensor = sensor(helper);
-            heat.runNow(600);
-            sensor.refresh();
-            Vec3 at = sensor.samplePoint();
-            double outside = MeteodyneTemperature.INSTANCE.air(helper.getLevel(), BlockPos.containing(at));
-            double room = MeteodyneTemperature.INSTANCE.room(helper.getLevel(), at);
-            helper.assertTrue(room > 1, "campfire warms room air: " + room + "; regions: " + heat.regions().size());
-            helper.assertTrue(Math.abs(sensor.reading() - outside - room) < 0.001, "thermometer includes exactly room air, without radiant/personal effects");
-        } finally {
-            heat.forgetRegions();
-            heat.clearSaved(area);
-            heat.setTestArea(null);
-            heat.setExtraAnchors(List.of());
-            heat.setPaused(false);
         }
-        helper.succeed();
+        helper.setBlock(new BlockPos(3, 1, 2), Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, true));
+        var sensor = sensor(helper);
+        Vec3 middle = Vec3.atCenterOf(helper.absolutePos(SENSOR));
+        AirflowShipRun.Session session = AirflowShipRun.start(level);
+        session.anchorAt(middle);
+        session.standIn("thermometer", middle.add(24, -1.5, 0));
+        boolean[] done = {false};
+        Runnable cleanup = () -> {
+            if (!done[0]) {
+                done[0] = true;
+                session.removeStandIn("thermometer");
+                session.stop();
+            }
+        };
+        helper.onEachTick(() -> {
+            if (!done[0] && helper.getTick() >= 19_990) {
+                cleanup.run();
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    sensor.refresh();
+                    Vec3 at = sensor.samplePoint();
+                    AirflowTemperatures.Reading r = AirflowTemperatures.at(level, at.x, at.y, at.z);
+                    helper.assertTrue(r != null && r.source() == AirflowTemperatures.Source.LIVE,
+                            "waiting for the room's live tile");
+                    double room = MeteodyneTemperature.INSTANCE.room(level, at);
+                    helper.assertTrue(room > 1, "waiting for the campfire to warm the room air: " + room);
+                })
+                .thenExecute(() -> {
+                    try {
+                        sensor.refresh();
+                        Vec3 at = sensor.samplePoint();
+                        double outside = MeteodyneTemperature.INSTANCE.air(level, BlockPos.containing(at));
+                        double room = MeteodyneTemperature.INSTANCE.room(level, at);
+                        Meteodyne.LOGGER.info("M9f thermometer: room {} at tick {}, reading {} (outside {})", room,
+                                helper.getTick(), sensor.reading(), outside);
+                        helper.assertTrue(room > 1, "campfire warms room air: " + room);
+                        helper.assertTrue(Math.abs(sensor.reading() - outside - room) < 0.001,
+                                "thermometer includes exactly room air, without radiant/personal effects");
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
     }
 
     private InstrumentGameTests() { }

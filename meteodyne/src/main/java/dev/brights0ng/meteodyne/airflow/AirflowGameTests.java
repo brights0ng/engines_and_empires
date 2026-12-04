@@ -1,3 +1,4 @@
+// Edited by Claude: the engine switch is gone; [heat] enabled runs the air (M9f).
 // Written by Claude (GreedyFluids M7b); edited by Claude (b2: classifier, section cache and snapshot check; b3: a
 // region around an anchor; b4: a region around a player, the commands and recorder, the switch; M7d d1: tiles; d2:
 // saving and restoring; M7c: watts and hot walls from the heat tables; M7e: the speed limit; M7f: stone from the
@@ -9,6 +10,7 @@
 // Edited by Claude: the cut room's merge, its tiles fresh, is built fresh at the merged estimate (M8e4, decision 63).
 // Edited by Claude: that test tolerates other tests' heat sources in its tile, and says where the worst cell is (M8e4).
 // Edited by Claude: over the budget a region's steps hold its flow, and it knows its keeper (M8f f2).
+// Edited by Claude: game-test servers run AIRFLOW; the LEGACY switch's test is gone (M9f, decision 10).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.io.IOException;
@@ -61,7 +63,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * GreedyFluids M7b in the game, where the unit tests can't go (they run on Gradle's classpath, without Minecraft):
  * <ul>
  *   <li>b1: the bundled library loads and runs; the engine switch defaults to AIRFLOW (M7f f3) and a game-test
- *       server runs LEGACY;</li>
+ *       server runs it too (M9f);</li>
  *   <li>b2: the classifier's table ({@link AirflowCells}) and the section cache ({@link AirflowSections}): reading,
  *       edits, copy-on-write, dropping, and uniform sections from the palette;</li>
  *   <li>b2, opt-in: the container check, re-classifying the GreedyFluids snapshots with the in-game rule
@@ -94,9 +96,8 @@ public final class AirflowGameTests {
         double t = frame.temperature(4.5, 1.5, 4.5);
         helper.assertTrue(Math.abs(region.time() - 10) < 1e-9, "20 steps of 0.5 s should be 10 s, got " + region.time());
         helper.assertTrue(Double.isFinite(t) && t > 10, "the source's air should be warmer than the 10 C background, got " + t);
-        helper.assertTrue(WeatherConfig.HEAT_ENGINE.getDefault() == Airflow.Engine.AIRFLOW,
-                "the config's default engine should be AIRFLOW, got " + WeatherConfig.HEAT_ENGINE.getDefault());
-        helper.assertTrue(Airflow.engine() == Airflow.Engine.LEGACY, "a game-test server should run LEGACY, got " + Airflow.engine());
+        helper.assertTrue(WeatherConfig.HEAT_ENABLED.getDefault(), "the config runs the air by default");
+        helper.assertTrue(Airflow.active(), "a game-test server should run the air (M9f)");
         helper.succeed();
     }
 
@@ -318,7 +319,7 @@ public final class AirflowGameTests {
     }
 
     /**
-     * A region manager of its own (the engine is LEGACY here) with one fixed anchor: its tile's chunks are forced,
+     * A region manager of its own (a game-test server makes none) with one fixed anchor: its tile's chunks are forced,
      * its sections read, the region built on the air thread and stepped; a block placed in its air reaches the next
      * frame; stopping joins the thread and releases the sections. The game test server ticks far faster than real
      * time while the air thread works in real time, so the timeout is in the tens of thousands of ticks (seconds here).
@@ -659,41 +660,10 @@ public final class AirflowGameTests {
     }
 
     /**
-     * b4: the switch. A campfire's legacy region warms a point next to it; with the engine set to AIRFLOW (its own
-     * batch, so no other test runs meanwhile) the legacy regions stand down and {@code roomAt} reads 0; set back to
-     * LEGACY, they warm it again.
-     */
-    @GameTest(template = GameTestStructures.EMPTY, batch = "airflow_switch", timeoutTicks = 40_000)
-    public static void airflowModeStandsTheLegacyRegionsDown(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        var world = dev.brights0ng.meteodyne.heat.world.HeatWorld.of(level);
-        BlockPos low = helper.absolutePos(BlockPos.ZERO), high = helper.absolutePos(new BlockPos(6, 6, 6));
-        BlockPos fire = new BlockPos(3, 1, 3);
-        Vec3 body = Vec3.atCenterOf(helper.absolutePos(fire)).add(1, 1, 0);
-        world.setTestArea(new int[] {low.getX(), low.getY(), low.getZ(), high.getX(), high.getY(), high.getZ()});
-        world.forgetRegions();
-        helper.setBlock(fire, Blocks.CAMPFIRE);
-        Runnable cleanup = () -> {
-            Airflow.useForTests(Airflow.Engine.LEGACY);
-            helper.setBlock(fire, Blocks.AIR);
-            world.forgetRegions();
-            world.setTestArea(null);
-        };
-        helper.startSequence()
-                .thenWaitUntil(() -> helper.assertTrue(world.roomAt(body) > 0, "waiting for the legacy region to warm"))
-                .thenExecute(() -> Airflow.useForTests(Airflow.Engine.AIRFLOW))
-                .thenWaitUntil(() -> helper.assertTrue(world.regions().isEmpty() && world.roomAt(body) == 0,
-                        "waiting for the legacy regions to stand down: " + world.roomAt(body)))
-                .thenExecute(() -> Airflow.useForTests(Airflow.Engine.LEGACY))
-                .thenWaitUntil(() -> helper.assertTrue(world.roomAt(body) > 0, "waiting for legacy to warm again"))
-                .thenExecute(cleanup)
-                .thenSucceed();
-    }
-
-    /**
-     * M8a (Bright, 2026-11-16: game-test servers keep running LEGACY, and a test covers the start they skip): what a
-     * server with {@code [heat] engine = AIRFLOW} does at start. The engine rule picks AIRFLOW off a game-test server;
-     * the manager is made by the real {@code ServerStartedEvent} handler, on the overworld, and ticked by the real
+     * M8a (Bright, 2026-11-16: a test covers the start game-test servers skip): what a server with
+     * {@code [heat] enabled} does at start. The rule runs the air, and since M9f a game-test server
+     * runs AIRFLOW too, with no manager of its own, so the manager is made here by what the real
+     * {@code ServerStartedEvent} handler does on any other server ({@code startFor}), on the overworld, and ticked by the real
      * level-tick handler (nothing here ticks it); the real {@code ServerStoppingEvent} handler stops it and joins its
      * air thread. Its own batch, as the switch's. The anchor is a fixed spot set after the start, not a mock player
      * (see {@link #regionHearsDoorsSourcesAndCommands}).
@@ -702,22 +672,23 @@ public final class AirflowGameTests {
     public static void airflowStartsWithTheServer(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         var server = level.getServer();
-        helper.assertTrue(Airflow.choose(false, Airflow.Engine.AIRFLOW) == Airflow.Engine.AIRFLOW
-                && Airflow.choose(false, Airflow.Engine.LEGACY) == Airflow.Engine.LEGACY,
-                "off a game-test server the configured engine runs");
-        helper.assertTrue(Airflow.choose(true, Airflow.Engine.AIRFLOW) == Airflow.Engine.LEGACY,
-                "a game-test server runs LEGACY whatever the config says");
-        helper.assertTrue(!Airflow.active() && AirflowRegions.get() == null,
-                "this game-test server started without the airflow manager");
+        helper.assertTrue(Airflow.choose(false, true) && !Airflow.choose(false, false),
+                "off a game-test server the air runs as [heat] enabled says");
+        helper.assertTrue(Airflow.choose(true, true) && Airflow.choose(true, false),
+                "a game-test server runs the air whatever the config says (M9f)");
+        helper.assertTrue(Airflow.active() && AirflowRegions.get() == null,
+                "this game-test server runs AIRFLOW and started without a manager of its own");
         helper.assertTrue(level == server.overworld(), "game tests run in the overworld");
         Vec3 anchor = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
         boolean opened = AirflowSections.get(level) == null;
-        Airflow.useForTests(Airflow.Engine.AIRFLOW);
+        Airflow.useForTests(true);
         AirflowRegions.onServerStarted(new net.neoforged.neoforge.event.server.ServerStartedEvent(server));
+        helper.assertTrue(AirflowRegions.get() == null, "the handler makes no manager on a game-test server (M9f)");
+        AirflowRegions.startFor(server);
         AirflowRegions regions = AirflowRegions.get();
         if (regions == null) {
-            Airflow.useForTests(Airflow.Engine.LEGACY);
-            helper.fail("the ServerStartedEvent handler made no manager under AIRFLOW");
+            Airflow.useForTests(true);
+            helper.fail("the ServerStartedEvent handler made no manager with the air on");
             return;
         }
         regions.anchors(l -> List.of(anchor));
@@ -738,7 +709,7 @@ public final class AirflowGameTests {
             }
             done[0] = true;
             AirflowRegions.onServerStopping(new net.neoforged.neoforge.event.server.ServerStoppingEvent(server));
-            Airflow.useForTests(Airflow.Engine.LEGACY);
+            Airflow.useForTests(true);
             for (long[] c : forced) {
                 level.setChunkForced((int) c[0], (int) c[1], false);
             }

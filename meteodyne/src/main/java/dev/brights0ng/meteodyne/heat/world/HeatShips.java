@@ -1,3 +1,4 @@
+// Edited by Claude: ShipAir moved here from the legacy heat world, which went with LEGACY (M9f).
 // Edited by Claude: ships, plotBounds (a ship's air region, M9b); watchRemovals, plotChunks (its saves, M9d); gone
 // (M9d).
 package dev.brights0ng.meteodyne.heat.world;
@@ -110,7 +111,7 @@ public interface HeatShips {
      * What the ship's regions take from where it is now: the outside air at its world centre, the wind against it in
      * its own frame, whether a hangar roofs it, and whether one of {@code people} is within {@code near} blocks.
      */
-    default HeatWorld.ShipAir shipAir(ServerLevel level, Object ship, List<Vec3> people, double near) {
+    default ShipAir shipAir(ServerLevel level, Object ship, List<Vec3> people, double near) {
         throw new IllegalArgumentException("not a ship: " + ship);
     }
 
@@ -120,5 +121,16 @@ public interface HeatShips {
 
         private Holder() {
         }
+    }
+
+    /**
+     * What a ship's regions take from where the ship is: the outside air at its world centre, the wind against it in
+     * its own frame, whether a hangar roofs it, and whether a person is near. (Moved by Claude from the legacy heat world, M9f.)
+     *
+     * @param windX the wind over the ship, m/s, along its plot x (the world's wind at its height, less its own
+     *              motion, cut by world blocks around it, turned into its frame)
+     * @param roofed whether world blocks cover most of its top (a hangar): its open-sky cells act indoors
+     */
+    record ShipAir(Vec3 worldCentre, double windX, double windZ, boolean roofed, boolean near) {
     }
 }

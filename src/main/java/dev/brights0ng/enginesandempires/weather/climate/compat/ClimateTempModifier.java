@@ -1,3 +1,4 @@
+// Edited by Claude: LEGACY's room fallback is gone (M9f).
 // Edited by Claude: in airflow mode mobs and position checks read airflow's offset (GreedyFluids M7e).
 // Edited by Claude: a mob aboard a ship reads its region at its plot point (M9c).
 package dev.brights0ng.enginesandempires.weather.climate.compat;
@@ -11,7 +12,6 @@ import com.momosoftworks.coldsweat.util.entity.DummyPlayer;
 import com.momosoftworks.coldsweat.util.world.WorldHelper;
 import dev.brights0ng.meteodyne.climate.ApparentSync;
 import dev.brights0ng.meteodyne.climate.PersonClimate;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -58,12 +58,8 @@ public class ClimateTempModifier extends TempModifier {
                     : ships.plotPoint(server, own.x, own.y, own.z);
             double airflow = dev.brights0ng.meteodyne.airflow.AirflowTemperatures.offset(server,
                     plot != null ? plot : own);
-            HeatWorld heat = HeatWorld.of(server);
-            if (!Double.isNaN(airflow)) {
+            if (!Double.isNaN(airflow)) { // M9f: none where AIRFLOW has none, LEGACY's fallback gone
                 mc += ColdSweatCompat.toMc(airflow);
-            } else if (heat != null) {
-                // Its own block, in a ship's grid if it is one (8f-5)
-                mc += ColdSweatCompat.toMc(heat.roomAt(net.minecraft.world.phys.Vec3.atCenterOf(entity.blockPosition())));
             }
         }
         double total = mc;

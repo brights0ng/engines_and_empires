@@ -1,3 +1,4 @@
+// Edited by Claude: "off" names [heat] enabled, the engine switch being gone (M9f).
 // Written by Claude (GreedyFluids M7b b4); edited by Claude (M7d d1: regions are tiles; d2: save counts; the view;
 // M7e: the speed limit's and the cap's counts; M8b: heat across a tile's borders; b4: secondaries; M8b5b: merged
 // regions; M8c c4: stand-ins).
@@ -95,7 +96,7 @@ public final class AirflowCommand {
     static int status(CommandSourceStack source) {
         AirflowRegions r = AirflowRegions.get();
         if (r == null) {
-            reply(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            reply(source, "Airflow is off: [heat] enabled is false");
             return 1;
         }
         AirflowSections.Stats s = r.sections().stats();
@@ -210,7 +211,7 @@ public final class AirflowCommand {
     static int standIns(CommandSourceStack source) {
         AirflowRegions r = AirflowRegions.get();
         if (r == null) {
-            fail(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            fail(source, "Airflow is off: [heat] enabled is false");
             return 0;
         }
         reply(source, standInLine(r));
@@ -220,7 +221,7 @@ public final class AirflowCommand {
     static int addStandIn(CommandSourceStack source, String name, Vec3 at) {
         AirflowRegions r = AirflowRegions.get();
         if (r == null) {
-            fail(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            fail(source, "Airflow is off: [heat] enabled is false");
             return 0;
         }
         if (source.getLevel() != r.level()) {
@@ -246,7 +247,7 @@ public final class AirflowCommand {
     static int clearStandIns(CommandSourceStack source) {
         AirflowRegions r = AirflowRegions.get();
         if (r == null) {
-            fail(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            fail(source, "Airflow is off: [heat] enabled is false");
             return 0;
         }
         reply(source, r.clearStandIns() + " stand-ins removed");
@@ -256,7 +257,7 @@ public final class AirflowCommand {
     static int sample(CommandSourceStack source, Vec3 at) {
         AirflowRegions r = AirflowRegions.get();
         if (r == null) {
-            reply(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            reply(source, "Airflow is off: [heat] enabled is false");
             return 0;
         }
         AirflowRegions.Region g = r.regionAt(at.x, at.y, at.z);
@@ -277,7 +278,7 @@ public final class AirflowCommand {
 
     static int show(CommandSourceStack source) {
         if (AirflowRegions.get() == null) {
-            fail(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            fail(source, "Airflow is off: [heat] enabled is false");
             return 0;
         }
         net.minecraft.server.level.ServerPlayer player = source.getPlayer();
@@ -294,7 +295,7 @@ public final class AirflowCommand {
     static int recordStart(CommandSourceStack source) {
         AirflowRegions r = AirflowRegions.get();
         if (r == null) {
-            fail(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            fail(source, "Airflow is off: [heat] enabled is false");
             return 0;
         }
         Path dir = ScanRecorder.directory(source.getServer()).resolve("airflow")
@@ -345,7 +346,7 @@ public final class AirflowCommand {
     static int hottest(CommandSourceStack source, Vec3 at, int n) {
         AirflowRegions r = AirflowRegions.get();
         if (r == null) {
-            reply(source, "Airflow is off: [heat] engine is " + Airflow.engine());
+            reply(source, "Airflow is off: [heat] enabled is false");
             return 0;
         }
         AirflowRegions.Region g = r.regionAt(at.x, at.y, at.z);

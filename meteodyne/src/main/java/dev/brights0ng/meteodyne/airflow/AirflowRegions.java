@@ -18,6 +18,7 @@
 // world's tiles (M9c).
 // Edited by Claude: the ships' saves are written into their plot chunks (M9d).
 // Edited by Claude: the ships' regions go into the background dump too (M9e).
+// Edited by Claude: a game-test server starts no manager of its own (M9f).
 package dev.brights0ng.meteodyne.airflow;
 
 import java.util.ArrayList;
@@ -62,7 +63,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
  * The region manager (M7b b3, tiles since M7d d1): GreedyFluids regions on the fixed tile grid of the Overworld, on
- * the server thread, when the engine is {@link Airflow.Engine#AIRFLOW}.
+ * the server thread, when {@link Airflow#active}.
  * <ul>
  *   <li><b>Tiles:</b> {@link AirflowTiles}, 64×32×64 (Bright, 2026-11-15). Tiles never overlap, so every block
  *       belongs to at most one region and lookups go by tile.</li>
@@ -1980,8 +1981,16 @@ public final class AirflowRegions implements AirflowSections.Listener {
 
     @SubscribeEvent
     static void onServerStarted(ServerStartedEvent event) {
+        // M9f: a game-test server runs AIRFLOW with no manager of its own (its tests make theirs)
+        if (!(event.getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) {
+            startFor(event.getServer());
+        }
+    }
+
+    /** What the server-start handler does on any other server: the overworld's manager, under AIRFLOW (M9f). */
+    static void startFor(net.minecraft.server.MinecraftServer server) {
         if (Airflow.active()) {
-            AirflowRegions r = new AirflowRegions(event.getServer().overworld());
+            AirflowRegions r = new AirflowRegions(server.overworld());
             r.start();
             running = r;
         }

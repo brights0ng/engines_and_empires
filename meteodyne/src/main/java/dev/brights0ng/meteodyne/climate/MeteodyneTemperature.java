@@ -1,9 +1,9 @@
+// Edited by Claude: the room is AIRFLOW's offset or none, LEGACY's fallback gone (M9f).
 // Edited by Claude: in airflow mode the room is airflow's offset (GreedyFluids M7e).
 package dev.brights0ng.meteodyne.climate;
 
 import dev.brights0ng.meteodyne.WeatherOwnership;
 import dev.brights0ng.meteodyne.airflow.AirflowTemperatures;
-import dev.brights0ng.meteodyne.heat.world.HeatWorld;
 import dev.brights0ng.meteodyne.rain.WeatherConfig;
 import dev.brights0ng.meteodyne.ships.Ships;
 import dev.brights0ng.paradynelib.services.TemperatureProvider;
@@ -43,11 +43,7 @@ public final class MeteodyneTemperature implements TemperatureProvider {
             return 0;
         }
         double airflow = AirflowTemperatures.offset(level, at);
-        if (!Double.isNaN(airflow)) {
-            return airflow;
-        }
-        HeatWorld heat = HeatWorld.of(level);
-        return heat != null && WeatherConfig.heat().enabled() ? heat.roomAt(at) : 0;
+        return Double.isNaN(airflow) ? 0 : airflow; // M9f: no LEGACY to fall back to
     }
 
     /** The day's mean for this time of year, without air masses (decision 8), underground included. */

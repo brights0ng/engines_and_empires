@@ -1,3 +1,5 @@
+// Edited by Claude: [heat] engine and LEGACY's settings (budgetCores, threads, responseScale, nearStepSeconds,
+// farStepSeconds, naturalReach, margin, maxSize) are gone with it; heatEnabled() (M9f).
 // Updated by ChatGPT: added reloadable thermal response speed without changing weather time or wind units.
 // Updated by Claude: [heat] engine, the airflow/legacy switch (GreedyFluids M7b).
 // Updated by Claude: [heat] airflowMergeTiles and airflowMergeSettleSeconds, tiles run as one region (GreedyFluids M8b5b).
@@ -393,16 +395,9 @@ public final class WeatherConfig {
     }
 
     public static final ModConfigSpec.BooleanValue HEAT_ENABLED = BUILDER
-            .comment("Whether the heat simulation runs.")
+            .comment("Whether the heat simulation runs (GreedyFluids air tiles around players, and a region of its own",
+                    "for each ship near a player). Read when the server starts: a change needs a restart.")
             .define("enabled", true);
-
-    public static final ModConfigSpec.EnumValue<dev.brights0ng.meteodyne.airflow.Airflow.Engine> HEAT_ENGINE = BUILDER
-            .comment("Which simulation runs the air (GreedyFluids M7). Read when the server starts: a change needs a restart.",
-                    "AIRFLOW (the default): GreedyFluids air tiles around players, and a region of its own for each ship",
-                    "near a player.",
-                    "LEGACY: the heat regions around placed sources, ships' rooms included.",
-                    "The budget, threads and step settings below are LEGACY's.")
-            .defineEnum("engine", dev.brights0ng.meteodyne.airflow.Airflow.Engine.AIRFLOW);
 
     public static final ModConfigSpec.DoubleValue AIRFLOW_SPEED_LIMIT = BUILDER
             .comment("AIRFLOW: a player moving faster than this, blocks a second over the last 2 s, opens no new air",
@@ -522,63 +517,15 @@ public final class WeatherConfig {
                     "Applies to tiles built after the change.")
             .defineInRange("airflowSourceVelocityRadius", 12, 0, 32);
 
-    public static final ModConfigSpec.DoubleValue HEAT_BUDGET = BUILDER
-            .comment("CPU cores the simulation may use on average (its own threads, not the server thread). When it",
-                    "needs more, rooms are stepped less often in longer steps: warming stays on time, a little coarser.")
-            .defineInRange("budgetCores", 0.25, 0.01, 4.0);
-
-    public static final ModConfigSpec.IntValue HEAT_THREADS = BUILDER
-            .comment("Threads the simulation runs on.")
-            .defineInRange("threads", 1, 1, 4);
-
-    public static final ModConfigSpec.DoubleValue HEAT_RESPONSE_SCALE = BUILDER
-            .comment("Thermal response speed: 0.5 is roughly twice as slow, 2 roughly twice as fast. Scales the complete",
-                    "thermal evolution (sources, wall storage, exchange, mixing and wind heat transport), preserving",
-                    "setpoints and steady-state laws. Does not scale weather time, wind m/s, radiation or fuel use.",
-                    "At values other than 1, thermal transport timing intentionally differs from displayed wind speed.",
-                    "Reloads live without resetting temperatures. /meteodyne heat response provides temporary tuning.")
-            .defineInRange("responseScale", 1.0, 0.1, 10.0);
-
-    public static final ModConfigSpec.DoubleValue HEAT_NEAR_STEP = BUILDER
-            .comment("Seconds between steps of a region a player or ship is in or near.")
-            .defineInRange("nearStepSeconds", 1.0, 0.25, 10.0);
-
-    public static final ModConfigSpec.DoubleValue HEAT_FAR_STEP = BUILDER
-            .comment("Seconds between steps of a region nobody is near (a loaded base elsewhere).")
-            .defineInRange("farStepSeconds", 10.0, 1.0, 60.0);
-
-    public static final ModConfigSpec.IntValue HEAT_NATURAL_REACH = BUILDER
-            .comment("Natural sources (lava, magma, fire) take part only within this many blocks of a player or ship,",
-                    "or inside a region a placed source keeps going.")
-            .defineInRange("naturalReach", 32, 8, 128);
-
-    public static final ModConfigSpec.IntValue HEAT_MARGIN = BUILDER
-            .comment("Blocks of air and walls simulated around a group of sources.")
-            .defineInRange("margin", 12, 4, 32);
-
-    public static final ModConfigSpec.IntValue HEAT_MAX_SIZE = BUILDER
-            .comment("The most blocks a region spans along any axis; bigger groups are split into several regions.")
-            .defineInRange("maxSize", 48, 16, 96);
-
     static {
         BUILDER.pop();
     }
 
-    /** The heat simulation's settings (defaults before the config loads). */
-    public static dev.brights0ng.meteodyne.heat.world.HeatSettings heat() {
-        if (!SPEC.isLoaded()) {
-            return dev.brights0ng.meteodyne.heat.world.HeatSettings.DEFAULT;
-        }
-        return new dev.brights0ng.meteodyne.heat.world.HeatSettings(HEAT_ENABLED.get(), HEAT_BUDGET.get(),
-                HEAT_THREADS.get(), HEAT_NEAR_STEP.get(), HEAT_FAR_STEP.get(), HEAT_NATURAL_REACH.get(),
-                HEAT_MARGIN.get(), HEAT_MAX_SIZE.get(), HEAT_RESPONSE_SCALE.get());
-    }
-
     public static final ModConfigSpec SPEC = BUILDER.build();
 
-    /** Which simulation runs the air (GreedyFluids M7b); AIRFLOW before the config loads. {@code Airflow} reads it at server start. */
-    public static dev.brights0ng.meteodyne.airflow.Airflow.Engine heatEngine() {
-        return SPEC.isLoaded() ? HEAT_ENGINE.get() : dev.brights0ng.meteodyne.airflow.Airflow.Engine.AIRFLOW;
+    /** Whether the heat simulation (AIRFLOW) runs; on before the config loads. {@code Airflow} reads it at server start (M9f). */
+    public static boolean heatEnabled() {
+        return !SPEC.isLoaded() || HEAT_ENABLED.get();
     }
 
     /** AIRFLOW: the speed over which a player opens no new tile, blocks a second (0: none). */

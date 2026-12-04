@@ -1,11 +1,11 @@
 // Edited by ChatGPT: registered the optional ship instrument integration test.
 // Edited by Claude (M9a): registered the ship scene tests.
 // Edited by Claude: registered the AIRFLOW ship scene tests (M9b).
+// Edited by Claude: LEGACY's ship heat tests are gone (M9f).
 package dev.brights0ng.meteodyne.sable;
 
 import dev.brights0ng.meteodyne.heat.world.HeatShips;
 import dev.brights0ng.meteodyne.sable.gametest.AirflowShipSceneGameTests;
-import dev.brights0ng.meteodyne.sable.gametest.HeatShipGameTests;
 import dev.brights0ng.meteodyne.sable.gametest.ShipLightningGameTests;
 import dev.brights0ng.meteodyne.sable.gametest.ShipPersonClimateGameTests;
 import dev.brights0ng.meteodyne.sable.gametest.ShipSceneGameTests;
@@ -46,7 +46,6 @@ public final class MeteodyneSable {
     }
 
     private static void registerGameTests(RegisterGameTestsEvent event) {
-        event.register(HeatShipGameTests.class);
         event.register(ShipLightningGameTests.class);
         event.register(ShipPersonClimateGameTests.class);
         event.register(ShipWeatherGameTests.class);

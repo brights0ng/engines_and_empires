@@ -1,3 +1,4 @@
+// Edited by Claude: LEGACY's deleted files listed as removed manifest rows (M9f).
 // Updated by Gemini: accounted for removed MineColonies files in manifest checks; added empire mod and Odyssey Quests core dependency.
 // Updated by Claude: Empire's required outside mods and its gated Simple Spoilage and Meteodyne packages.
 // Updated by Claude: outside libraries of ours (GreedyFluids, Meteodyne only; GreedyFluids M7b).
@@ -175,7 +176,8 @@ class ArchitectureTest {
             "main:gametest/FrontierIncursionGameTests.java", new String[]{"engines_and_empires", "PackIncursionGameTests.java"});
 
     /**
-     * Manifest rows for files removed after the split (MineColonies removal), as {@code kind:path}.
+     * Manifest rows for files removed after the split (MineColonies removal; LEGACY's heat simulation, M9f), as
+     * {@code kind:path}.
      */
     private static final Set<String> MANIFEST_REMOVED = Set.of(
             "main:frontier/guard/MineColoniesGuards.java",
@@ -186,7 +188,16 @@ class ArchitectureTest {
             "main:mixin/compat/minecolonies/CookSeatingWeatherMixin.java",
             "main:mixin/compat/minecolonies/CraftingIdleWeatherMixin.java",
             "main:mixin/compat/minecolonies/LeisureSiteWeatherMixin.java",
-            "main:weather/checks/ColonyWeather.java");
+            "main:weather/checks/ColonyWeather.java",
+            // Meteodyne M9f (added by Claude): LEGACY's heat simulation and its ship test, deleted.
+            "main:gametest/HeatShipGameTests.java",
+            "main:weather/heat/world/HeatChunkData.java",
+            "main:weather/heat/world/HeatCommand.java",
+            "main:weather/heat/world/HeatRegion.java",
+            "main:weather/heat/world/HeatSettings.java",
+            "main:weather/heat/world/HeatView.java",
+            "main:weather/heat/world/HeatWorld.java",
+            "main:weather/heat/world/client/HeatViewClient.java");
 
 
     private static final Pattern PACKAGE = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
