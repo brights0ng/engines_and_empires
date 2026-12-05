@@ -14,8 +14,9 @@ package dev.brights0ng.meteodyne.fog;
  *
  * <h2>Tops ({@link #basinTops})</h2>
  * Each column's top follows its own terrain (2026-12-05; one flat top over the region drowned lakes and left high
- * valleys clear): the local basin floor (the lowest ground within {@value #BASIN_REACH} blocks, smoothed) plus the
- * synced depth, scaled by how hollow the column lies against the ground around it. Valleys fill from their own floor
+ * valleys clear): the local basin floor (the 20th percentile of the ground within {@value #BASIN_REACH} blocks,
+ * smoothed; not the minimum, so a thin river or ravine doesn't drag it down) plus the synced depth, scaled by how
+ * hollow the column lies against the ground around it. Valleys fill from their own floor
  * at any height, slopes and ridges above the floor's fog stand clear, open flats get a thin layer. Water counts as
  * ground (its surface).
  *
@@ -138,8 +139,9 @@ public final class GroundFogVolume {
     public static final double BASIN_HOLLOW = 16;
 
     /**
-     * Each column's fog top over its own terrain: {@code floor + depth x share(pool)}, where floor is the lowest ground
-     * within {@link #BASIN_REACH} (box-smoothed over half that) and pool how far the column lies below the mean ground
+     * Each column's fog top over its own terrain: {@code floor + depth x share(pool)}, where floor is the
+     * {@link #FLOOR_PERCENTILE} quantile of the ground within {@link #BASIN_REACH} (box-smoothed over half that) and
+     * pool how far the column lies below the mean ground
      * within the same reach, over {@link #BASIN_HOLLOW} (smoothed likewise). NaN ground is skipped; a column with no
      * known ground around gets NaN.
      *
@@ -158,7 +160,7 @@ public final class GroundFogVolume {
     public static Basin basin(double[] ground, int n, int voxel, double depth) {
         int r = Math.max(1, (int) Math.round(BASIN_REACH / voxel));
         int half = Math.max(1, r / 2);
-        double[] floor = blur(minFilter(ground, n, r), n, half);
+        double[] floor = blur(lowFilter(ground, n, r, FLOOR_PERCENTILE), n, half);
         double[] mean = blur(ground, n, r);
         double[] pool = new double[n * n];
         for (int c = 0; c < pool.length; c++) {
@@ -174,35 +176,79 @@ public final class GroundFogVolume {
         return new Basin(floor, pool, top);
     }
 
-    /** The lowest finite value within {@code r} columns (a square window), separably; NaN if none. */
-    static double[] minFilter(double[] a, int n, int r) {
-        double[] rows = new double[n * n];
-        double[] out = new double[n * n];
-        for (int j = 0; j < n; j++) {
-            for (int i = 0; i < n; i++) {
-                double m = Double.NaN;
-                for (int d = Math.max(0, i - r); d <= Math.min(n - 1, i + r); d++) {
-                    double v = a[j * n + d];
-                    if (Double.isFinite(v) && !(v >= m)) {
-                        m = v;
-                    }
-                }
-                rows[j * n + i] = m;
+    /**
+     * Share of the ground around a column that lies at or below its basin floor (Bright 2026-12-05: a low percentile,
+     * not the minimum, so a thin river, pond, ravine or cave mouth doesn't pull the fog down to it).
+     */
+    public static final double FLOOR_PERCENTILE = 0.2;
+
+    /**
+     * The {@code p} quantile of the finite values within {@code r} columns (a square window); NaN if none. Heights go
+     * into whole-block bins (a sliding histogram along each row), so the result is a whole block.
+     */
+    static double[] lowFilter(double[] a, int n, int r, double p) {
+        double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;
+        for (double v : a) {
+            if (Double.isFinite(v)) {
+                lo = Math.min(lo, v);
+                hi = Math.max(hi, v);
             }
         }
+        double[] out = new double[n * n];
+        if (!(hi >= lo)) {
+            java.util.Arrays.fill(out, Double.NaN);
+            return out;
+        }
+        int base = (int) Math.floor(lo);
+        int bins = (int) Math.floor(hi) - base + 1;
+        int[] bin = new int[n * n];
+        for (int c = 0; c < bin.length; c++) {
+            bin[c] = Double.isFinite(a[c]) ? (int) Math.floor(a[c]) - base : -1;
+        }
+        int[] hist = new int[bins];
         for (int j = 0; j < n; j++) {
+            java.util.Arrays.fill(hist, 0);
+            int count = 0;
+            int j0 = Math.max(0, j - r), j1 = Math.min(n - 1, j + r);
+            // The window's first columns, then slide it along the row a column at a time.
+            for (int d = 0; d <= Math.min(n - 1, r); d++) {
+                count += column(bin, hist, n, d, j0, j1, 1);
+            }
             for (int i = 0; i < n; i++) {
-                double m = Double.NaN;
-                for (int d = Math.max(0, j - r); d <= Math.min(n - 1, j + r); d++) {
-                    double v = rows[d * n + i];
-                    if (Double.isFinite(v) && !(v >= m)) {
-                        m = v;
+                if (i > 0) {
+                    if (i + r < n) {
+                        count += column(bin, hist, n, i + r, j0, j1, 1);
+                    }
+                    if (i - r - 1 >= 0) {
+                        count += column(bin, hist, n, i - r - 1, j0, j1, -1);
                     }
                 }
-                out[j * n + i] = m;
+                if (count == 0) {
+                    out[j * n + i] = Double.NaN;
+                    continue;
+                }
+                int want = Math.max(1, (int) Math.ceil(p * count));
+                int seen = 0, b = 0;
+                while (b < bins - 1 && (seen += hist[b]) < want) {
+                    b++;
+                }
+                out[j * n + i] = base + b;
             }
         }
         return out;
+    }
+
+    /** Adds ({@code sign} 1) or removes (-1) column {@code i}'s rows {@code j0..j1} from the histogram; the count. */
+    private static int column(int[] bin, int[] hist, int n, int i, int j0, int j1, int sign) {
+        int k = 0;
+        for (int j = j0; j <= j1; j++) {
+            int b = bin[j * n + i];
+            if (b >= 0) {
+                hist[b] += sign;
+                k++;
+            }
+        }
+        return sign * k;
     }
 
     /** The mean of the finite values within {@code r} columns (a square window), separably; NaN if none. */

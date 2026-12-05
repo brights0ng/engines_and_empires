@@ -321,4 +321,40 @@ class GroundFogVolumeTest {
         double[] t = GroundFogVolume.basinTops(none, 4, VOXEL, 16);
         assertFalse(GroundFogVolume.shape(none, 4, 0, 0, VOXEL, t, 3, 2).any(), "no ground, no fog");
     }
+
+    /** Bright 2026-12-05: a thin river at sea level doesn't set the floor for the plain around it. */
+    @Test
+    void aThinRiverDoesNotPullTheFloorDown() {
+        int n = 64;
+        double[] g = new double[n * n];
+        for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+                g[j * n + i] = (i == 30 || i == 31) ? 62 : 72;   // an 8-block river across a plain at y 72
+            }
+        }
+        GroundFogVolume.Basin b = GroundFogVolume.basin(g, n, VOXEL, 16);
+        int bank = 32 * n + 36;
+        System.out.printf("river: floor %.1f, top %.1f over the bank at %.0f%n", b.floor()[bank], b.top()[bank],
+                g[bank]);
+        assertEquals(72, b.floor()[bank], 0.5, "the plain's floor is the plain");
+        assertTrue(b.top()[bank] > 74, "the bank keeps its fog: " + b.top()[bank]);
+    }
+
+    @Test
+    void lowFilterIsAQuantile() {
+        int n = 5;
+        double[] a = new double[n * n];
+        for (int c = 0; c < a.length; c++) {
+            a[c] = c;   // 0..24
+        }
+        a[7] = Double.NaN;
+        double[] q = GroundFogVolume.lowFilter(a, n, 10, 0.2);
+        // 24 finite values; the 5th smallest (ceil(0.2 x 24)) is 4.
+        for (double v : q) {
+            assertEquals(4, v, 1e-9);
+        }
+        double[] m = GroundFogVolume.lowFilter(a, n, 1, 0.0);
+        assertEquals(0, m[0], 1e-9, "p 0 is the minimum");
+        assertEquals(18, m[4 * n + 4], 1e-9, "the corner's window is rows 3-4, columns 3-4: 18, 19, 23, 24");
+    }
 }
