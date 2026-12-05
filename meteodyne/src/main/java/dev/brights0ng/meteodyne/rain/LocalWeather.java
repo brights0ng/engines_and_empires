@@ -48,10 +48,16 @@ public final class LocalWeather {
      * @param thunder  whether from a thunder cloud
      * @param precip   what falls (null when nothing does)
      * @param cover    how covered by cloud the spot is, 0-1
+     * @param fall     seconds what lands here took to fall from its cloud's base (0 when nothing falls)
      */
-    public record Here(double strength, boolean thunder, Precip precip, double cover, UUID region, String type) {
+    public record Here(double strength, boolean thunder, Precip precip, double cover, UUID region, String type,
+                       double fall) {
 
-        public static final Here NONE = new Here(0, false, null, 0, null, null);
+        public static final Here NONE = new Here(0, false, null, 0, null, null, 0);
+
+        public Here(double strength, boolean thunder, Precip precip, double cover, UUID region, String type) {
+            this(strength, thunder, precip, cover, region, type, 0);
+        }
 
         public boolean falling() {
             return strength > RainModel.MIN;
@@ -200,7 +206,7 @@ public final class LocalWeather {
         if (strength <= RainModel.MIN) {
             return s.cover() > 0 ? new Here(0, false, kind, s.cover(), null, null) : Here.NONE;
         }
-        return new Here(strength, s.thunder(), kind, s.cover(), s.region(), s.type());
+        return new Here(strength, s.thunder(), kind, s.cover(), s.region(), s.type(), s.fall());
     }
 
     private static final double[] NO_NOSE = {0, 0};

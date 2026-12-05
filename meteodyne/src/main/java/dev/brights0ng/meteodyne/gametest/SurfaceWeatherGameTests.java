@@ -179,6 +179,70 @@ public final class SurfaceWeatherGameTests {
         helper.succeed();
     }
 
+    /**
+     * The cost of asking what falls (2026-12-05 bench for per-column sampling: 5 asks per chunk visit instead of 1).
+     * Logs microseconds per ask under a raining cloud, beside one and with clouds far away; always passes.
+     */
+    @GameTest(template = SCRATCH, batch = "surface_bench", timeoutTicks = 100)
+    public static void benchWhatFallsPerColumn(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var sim = dev.brights0ng.meteodyne.sim.world.WeatherSim.of(level);
+        if (sim == null) {
+            helper.succeed();
+            return;
+        }
+        BlockPos at = helper.absolutePos(new BlockPos(3, 2, 3));
+        sim.field().ensure(at.getX(), at.getZ(), 2000, sim.readEnv(), sim.time());
+        var cloud = dev.brights0ng.meteodyne.sim.world.CloudWorld.spawn(level,
+                dev.brights0ng.meteodyne.cloud.CloudType.NIMBOSTRATUS, at.getX(), at.getZ());
+        if (cloud == null) {
+            helper.succeed();
+            return;
+        }
+        cloud.forcedRain = 1;
+        cloud.precipitation = 1;
+        cloud.rainBottom = Float.NEGATIVE_INFINITY;
+        cloud.version++;
+        helper.runAfterDelay(2, () -> {
+            try {
+                int clouds = dev.brights0ng.meteodyne.rain.LocalWeather.clouds(level).size();
+                double under = bench(level, at.getX(), at.getY(), at.getZ(), 64);
+                double edge = bench(level, at.getX() + 400, at.getY(), at.getZ(), 64);
+                double far = bench(level, at.getX() + 20000, at.getY(), at.getZ(), 64);
+                Meteodyne.LOGGER.info("[bench] LocalWeather.at: {} clouds; {} us under a raining cloud, {} us 400 "
+                                + "blocks off, {} us 20000 off (per ask)", clouds, String.format("%.2f", under),
+                        String.format("%.2f", edge), String.format("%.2f", far));
+            } finally {
+                sim.cloudSim().clouds().remove(cloud);
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Microseconds per {@code LocalWeather.at} at random columns within {@code spread} of (x, z), height {@code y} (no
+     * heightmap lookup: that would load chunks far away), best of 3 runs.
+     */
+    private static double bench(ServerLevel level, int x, int y, int z, int spread) {
+        RandomSource r = RandomSource.create(1);
+        int n = 4000;
+        double best = Double.MAX_VALUE;
+        double sink = 0;
+        for (int run = 0; run < 4; run++) {
+            long t0 = System.nanoTime();
+            for (int i = 0; i < n; i++) {
+                int cx = x + r.nextInt(2 * spread) - spread;
+                int cz = z + r.nextInt(2 * spread) - spread;
+                sink += dev.brights0ng.meteodyne.rain.LocalWeather.at(level, cx + 0.5, y, cz + 0.5).strength();
+            }
+            double us = (System.nanoTime() - t0) / 1000.0 / n;
+            if (run > 0) {
+                best = Math.min(best, us);
+            }
+        }
+        return sink < 0 ? -1 : best;
+    }
+
     private SurfaceWeatherGameTests() {
     }
 }

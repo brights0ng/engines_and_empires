@@ -205,13 +205,19 @@ public final class RainModel {
      * @param region   the formation it comes from, or null
      * @param type     that formation's cloud type, or null
      * @param hail     whether a hail burst is falling here (strong thunderstorm cores only, {@link #hailAt})
+     * @param fall     seconds what lands here took to fall from its cloud's base (0 when nothing falls)
      */
-    public record Sample(double strength, boolean thunder, double cover, UUID region, String type, boolean hail) {
+    public record Sample(double strength, boolean thunder, double cover, UUID region, String type, boolean hail,
+                         double fall) {
 
-        public static final Sample NONE = new Sample(0, false, 0, null, null, false);
+        public static final Sample NONE = new Sample(0, false, 0, null, null, false, 0);
 
         public Sample(double strength, boolean thunder, double cover, UUID region, String type) {
-            this(strength, thunder, cover, region, type, false);
+            this(strength, thunder, cover, region, type, false, 0);
+        }
+
+        public Sample(double strength, boolean thunder, double cover, UUID region, String type, boolean hail) {
+            this(strength, thunder, cover, region, type, hail, 0);
         }
 
         public boolean raining() {
@@ -235,6 +241,7 @@ public final class RainModel {
                                 Precip kind, double time) {
         Cloud best = null;
         double bestStrength = 0;
+        double bestFall = 0;
         double cover = 0;
         for (Cloud c : clouds) {
             if (y > c.topY()) {
@@ -267,6 +274,7 @@ public final class RainModel {
             if (s > bestStrength) {
                 bestStrength = s;
                 best = c;
+                bestFall = h / v;
             }
         }
         if (best == null || bestStrength <= MIN) {
@@ -274,7 +282,7 @@ public final class RainModel {
         }
         double strength = Math.min(1, bestStrength);
         return new Sample(strength, best.thunder(), Math.max(cover, bestStrength), best.region(), best.type(),
-                Double.isFinite(time) && hailAt(best, strength, time));
+                Double.isFinite(time) && hailAt(best, strength, time), bestFall);
     }
 
     /** Hail bursts: windows of this many ticks, each with or without a burst. */

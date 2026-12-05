@@ -174,6 +174,20 @@ class RainModelTest {
         assertEquals(5.0, Temperature.heightCorrection(63, -37, scale, 30), 1e-9, "warms at the same rate below sea level");
     }
 
+    /** What lands takes the fall from the cloud's base: snow far longer than rain (2026-12-05). */
+    @Test
+    void fallTimeIsFromTheCloudBase() {
+        CloudShape c = mature("nimbostratus", 0, 0, 200);
+        List<RainModel.Cloud> clouds = RainModel.build(List.of(c), 0, RainModel.RAW);
+        double h = clouds.get(0).baseY() - GROUND;
+        RainModel.Sample snow = RainModel.sample(clouds, 0, GROUND, 0, 0, 0, true);
+        RainModel.Sample rain = RainModel.sample(clouds, 0, GROUND, 0, 0, 0, false);
+        assertTrue(snow.raining() && rain.raining());
+        assertEquals(h / RainModel.SNOW_FALL, snow.fall(), 1e-6, "snow at 1.2 m/s");
+        assertTrue(rain.fall() < snow.fall() / 3, "rain falls several times faster: " + rain.fall());
+        assertEquals(0, RainModel.sample(clouds, 5000, GROUND, 0, 0, 0, true).fall(), 1e-9, "nothing falling");
+    }
+
     @Test
     void heightCoolingIsAtTheX02Scale() {
         assertEquals(-0.65 * 5, Temperature.heightCorrection(63, 163, 5, 30), 1e-9, "100 blocks up");
