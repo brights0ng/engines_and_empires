@@ -147,6 +147,15 @@ public final class GroundFogVolume {
      * @param depth  the synced depth over a full hollow's floor, blocks
      */
     public static double[] basinTops(double[] ground, int n, int voxel, double depth) {
+        return basin(ground, n, voxel, depth).top();
+    }
+
+    /** What {@link #basinTops} works from, per column: the basin floor, how hollow (0-1), and the top. */
+    public record Basin(double[] floor, double[] pool, double[] top) {
+    }
+
+    /** As {@link #basinTops}, keeping the floor and hollowness for the debug command. */
+    public static Basin basin(double[] ground, int n, int voxel, double depth) {
         int r = Math.max(1, (int) Math.round(BASIN_REACH / voxel));
         int half = Math.max(1, r / 2);
         double[] floor = blur(minFilter(ground, n, r), n, half);
@@ -162,7 +171,7 @@ public final class GroundFogVolume {
             double p = Double.isFinite(pool[c]) ? pool[c] : 0;
             top[c] = floor[c] + depth * dev.brights0ng.meteodyne.cloud.sim.GroundFog.depthShare(p);
         }
-        return top;
+        return new Basin(floor, pool, top);
     }
 
     /** The lowest finite value within {@code r} columns (a square window), separably; NaN if none. */

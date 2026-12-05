@@ -59,6 +59,8 @@ public final class WeatherSim {
     static final int COARSE_STEP = 1000;
     /** Time each tick may spend working out terrain heights for new field cells, nanoseconds. */
     static final long TERRAIN_BUDGET = 3_000_000;
+    /** Fine terrain samples each side of a player worked out first: the hollow's ring (3) and one more. */
+    static final int NEAR_FINE = 4;
     /** Stored cell normals refreshed per tick at most (a player's area, 4096 cells, in about 13 seconds). */
     static final int REFRESH_PER_TICK = 16;
 
@@ -420,6 +422,30 @@ public final class WeatherSim {
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight() - 1;
         int sea = level.getSeaLevel();
+        // The fine terrain around players first (2026-12-05: ground fog's hollow and low ground read it there, and a
+        // sweep over every tile could take most of a session to reach the player's; it isn't saved).
+        int side = AtmosphereField.SIZE * AtmosphereField.FINE_PER_CELL;
+        for (net.minecraft.server.level.ServerPlayer p : level.players()) {
+            for (int dk = -NEAR_FINE; dk <= NEAR_FINE; dk++) {
+                for (int di = -NEAR_FINE; di <= NEAR_FINE; di++) {
+                    int fx = (int) Math.floor(p.getX() / AtmosphereField.FINE_STEP) + di;
+                    int fz = (int) Math.floor(p.getZ() / AtmosphereField.FINE_STEP) + dk;
+                    FieldTile tile = data.field.tile(Math.floorDiv(fx, side), Math.floorDiv(fz, side));
+                    if (tile == null) {
+                        continue;
+                    }
+                    int idx = Math.floorMod(fz, side) * side + Math.floorMod(fx, side);
+                    if (!Float.isNaN(tile.fine[idx])) {
+                        continue;
+                    }
+                    tile.fine[idx] = (float) TerrainHeights.elevation(terrain, (int) Math.floor(tile.fineX(idx % side)),
+                            (int) Math.floor(tile.fineZ(idx / side)), minY, maxY, sea);
+                    if (System.nanoTime() - start > budget) {
+                        return;
+                    }
+                }
+            }
+        }
         for (FieldTile tile : new ArrayList<>(data.field.tiles().values())) {
             for (int idx = 0; idx < tile.elevation.length; idx++) {
                 if (!Float.isNaN(tile.elevation[idx])) {
@@ -435,7 +461,6 @@ public final class WeatherSim {
             }
         }
         // Then the finer terrain the upslope lift reads (8b follow-up round 6), once every cell height is known.
-        int side = AtmosphereField.SIZE * AtmosphereField.FINE_PER_CELL;
         for (FieldTile tile : new ArrayList<>(data.field.tiles().values())) {
             for (int idx = 0; idx < tile.fine.length; idx++) {
                 if (!Float.isNaN(tile.fine[idx])) {

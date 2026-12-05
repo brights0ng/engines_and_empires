@@ -78,7 +78,8 @@ public final class GroundFogShells {
 
     /** What a mesh was built from. */
     private record Built(GroundFogVolume.Shape shape, int originX, int originZ, int voxel, double depth, int tiers,
-                         double noise, MeshData mesh, ByteBufferBuilder memory, int quads) {
+                         double noise, MeshData mesh, ByteBufferBuilder memory, int quads, double[] ground,
+                         GroundFogVolume.Basin basin) {
     }
 
     private static CompletableFuture<Built> pending;
@@ -202,10 +203,11 @@ public final class GroundFogShells {
     private static Built build(double[] ground, int n, int originX, int originZ, int voxel, double depth, int tiers,
                                double noise) {
         // Each column's top over its own terrain: the local basin floor plus the depth, by how hollow it lies.
-        double[] top = GroundFogVolume.basinTops(ground, n, voxel, depth);
-        GroundFogVolume.Shape shape = GroundFogVolume.shape(ground, n, originX, originZ, voxel, top, tiers, noise);
+        GroundFogVolume.Basin basin = GroundFogVolume.basin(ground, n, voxel, depth);
+        GroundFogVolume.Shape shape = GroundFogVolume.shape(ground, n, originX, originZ, voxel, basin.top(), tiers,
+                noise);
         if (!shape.any()) {
-            return new Built(shape, originX, originZ, voxel, depth, tiers, noise, null, null, 0);
+            return new Built(shape, originX, originZ, voxel, depth, tiers, noise, null, null, 0, ground, basin);
         }
         ByteBufferBuilder memory = new ByteBufferBuilder(1 << 20);
         BufferBuilder b = new BufferBuilder(memory, VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
@@ -213,9 +215,9 @@ public final class GroundFogShells {
         MeshData mesh = b.build();
         if (mesh == null) {
             memory.close();
-            return new Built(shape, originX, originZ, voxel, depth, tiers, noise, null, null, 0);
+            return new Built(shape, originX, originZ, voxel, depth, tiers, noise, null, null, 0, ground, basin);
         }
-        return new Built(shape, originX, originZ, voxel, depth, tiers, noise, mesh, memory, quads);
+        return new Built(shape, originX, originZ, voxel, depth, tiers, noise, mesh, memory, quads, ground, basin);
     }
 
     /** Uploads a finished build. */
@@ -420,9 +422,28 @@ public final class GroundFogShells {
         if (b == null) {
             return "Ground fog shells: nothing built.";
         }
-        return String.format("Ground fog shells: %d quads, %d x %d columns of %d blocks, up to %.1f blocks over each "
-                        + "basin floor, %d tiers, mode %s.",
+        String s = String.format("Ground fog shells: %d quads, %d x %d columns of %d blocks, up to %.1f blocks over "
+                        + "each basin floor, %d tiers, mode %s.",
                 b.quads(), b.shape().n(), b.shape().n(), b.voxel(), b.depth(), b.tiers(), FogTuning.groundMode);
+        Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        int n = b.shape().n();
+        int i = (int) Math.floor((cam.x - b.originX()) / b.voxel());
+        int j = (int) Math.floor((cam.z - b.originZ()) / b.voxel());
+        if (i < 0 || j < 0 || i >= n || j >= n) {
+            return s + " The camera is outside the built region.";
+        }
+        int c = j * n + i;
+        double lowest = Double.POSITIVE_INFINITY, highest = Double.NEGATIVE_INFINITY;
+        for (double g : b.ground()) {
+            if (Double.isFinite(g)) {
+                lowest = Math.min(lowest, g);
+                highest = Math.max(highest, g);
+            }
+        }
+        return s + String.format(" Here: ground y %.0f, basin floor y %.1f, hollow %.0f%%, fog top y %.1f (%d fog "
+                        + "voxels). Region ground y %.0f to %.0f.", b.ground()[c], b.basin().floor()[c],
+                100 * b.basin().pool()[c], b.basin().top()[c],
+                Math.max(0, b.shape().tops()[0][c] - b.shape().bottom()[c]), lowest, highest);
     }
 
     private GroundFogShells() {
