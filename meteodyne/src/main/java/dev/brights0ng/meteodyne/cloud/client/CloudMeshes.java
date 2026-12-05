@@ -803,7 +803,8 @@ public final class CloudMeshes {
                 fe.liveSectionSize = g.sectionSize;
                 fe.liveField = g.field;
                 if (g.field != null) {
-                    // Lit and shaded as the meshes were (the wisps read their light from it).
+                    // Lit and shaded as the meshes were (the wisps read their light from it; nothing does since they
+                    // were removed on 2026-12-04, so this can go once nothing new needs it).
                     g.field.withLight(g.light.x(), g.light.y(), g.light.z(), g.light.strength());
                     g.field.withShadows(g.shadows, g.from, g.time);
                 }

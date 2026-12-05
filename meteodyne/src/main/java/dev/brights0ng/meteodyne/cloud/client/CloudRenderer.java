@@ -85,9 +85,6 @@ public final class CloudRenderer {
             event.registerShader(new ShaderInstance(event.getResourceProvider(),
                     Meteodyne.id("sky_fog"),
                     DefaultVertexFormat.POSITION), SkyFogRenderer::setShader);
-            event.registerShader(new ShaderInstance(event.getResourceProvider(),
-                    Meteodyne.id("ground_fog"),
-                    DefaultVertexFormat.POSITION), dev.brights0ng.meteodyne.fog.client.GroundFogPass::setShader);
         } catch (IOException e) {
             Meteodyne.LOGGER.error("Fog: couldn't load the sky fog shader", e);
         }
@@ -114,13 +111,8 @@ public final class CloudRenderer {
             if (active(level) && shaders) {
                 drawAll(level, event, camera, time, partial);
             }
-            if (!shaders) {
-                // Ground fog (fog pass 2) by depth, then its sprites, over water and glass too.
-                dev.brights0ng.meteodyne.fog.client.GroundFogPass.apply(level, event.getCamera(),
-                        event.getModelViewMatrix(), event.getProjectionMatrix());
-                dev.brights0ng.meteodyne.fog.client.GroundFogRenderer.render(level, event.getModelViewMatrix(),
-                        event.getProjectionMatrix(), camera, time);
-            }
+            // Ground fog has no rendering for now (Bright, 2026-12-04): its sprites and depth pass are gone, and a
+            // voxel shell renderer is being designed to replace them.
             CloudOutlines.render(camera, time);
         }
     }
@@ -131,8 +123,6 @@ public final class CloudRenderer {
                 partial);
         // The see-through high clouds, over the voxel clouds' depth.
         CloudVeilRenderer.render(event.getModelViewMatrix(), event.getProjectionMatrix(), camera, partial);
-        // Wisps last: translucent, blended over the clouds.
-        CloudWispRenderer.render(event.getModelViewMatrix(), event.getProjectionMatrix(), camera, time);
     }
 
     private static void drawClouds(ClientLevel level, Matrix4f modelView, Matrix4f projection, Frustum frustum,

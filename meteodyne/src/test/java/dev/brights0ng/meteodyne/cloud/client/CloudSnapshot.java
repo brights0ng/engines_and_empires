@@ -146,70 +146,8 @@ final class CloudSnapshot {
             tri(p, q, q + 1, q + 2, img, depth, minU - pad, maxV + pad, scale);
             tri(p, q, q + 2, q + 3, img, depth, minU - pad, maxV + pad, scale);
         }
-        drawSprites(img, depth, cy, sy, cp, sp, minU - pad, maxV + pad, scale);
         file.getParentFile().mkdirs();
         ImageIO.write(img, "png", file);
-    }
-
-    /** A wisp sprite, as {@link CloudWispRenderer} draws it: centre, half size, shape, colour and opacity. */
-    private record Sprite(double x, double y, double z, double size, double stretch, double turn, boolean shred,
-                          int rgb, double alpha) {
-    }
-
-    private final List<Sprite> sprites = new ArrayList<>();
-
-    /** Adds a wisp sprite at (x, y, z), coloured {@code rgb}, at {@code alpha}. */
-    void sprite(double x, double y, double z, double size, double stretch, double turn, boolean shred, int rgb,
-                double alpha) {
-        sprites.add(new Sprite(x, y, z, size, stretch, turn, shred, rgb, alpha));
-    }
-
-    /** The sprites, far to near, blended over the picture and hidden behind nearer cloud. */
-    private void drawSprites(BufferedImage img, double[] depth, double cy, double sy, double cp, double sp, double u0,
-                             double v0, double scale) {
-        record P(Sprite s, double x, double y, double z) {
-        }
-        List<P> ps = new ArrayList<>();
-        for (Sprite s : sprites) {
-            double x1 = s.x * cy - s.z * sy;
-            double z1 = s.x * sy + s.z * cy;
-            ps.add(new P(s, x1, s.y * cp - z1 * sp, s.y * sp + z1 * cp));
-        }
-        ps.sort((a, b) -> Double.compare(b.z, a.z));
-        int w = img.getWidth(), h = img.getHeight();
-        for (P p : ps) {
-            Sprite s = p.s;
-            // Screen axes of the sprite (pixels): haze turned in the view, shreds upright.
-            double c = s.shred ? 1 : Math.cos(s.turn), sn = s.shred ? 0 : Math.sin(s.turn);
-            double ax = c * s.size * scale, ay = sn * s.size * scale;
-            double bx = -sn * s.size * s.stretch * scale, by = c * s.size * s.stretch * scale;
-            double px = (p.x - u0) * scale, py = (v0 - p.y) * scale;
-            double reach = Math.abs(ax) + Math.abs(bx) + Math.abs(ay) + Math.abs(by);
-            double det = ax * by - ay * bx;
-            for (int y = (int) Math.max(0, py - reach); y <= Math.min(h - 1, py + reach); y++) {
-                for (int x = (int) Math.max(0, px - reach); x <= Math.min(w - 1, px + reach); x++) {
-                    if (p.z >= depth[y * w + x]) {
-                        continue;
-                    }
-                    // Sprite-local coordinates, -1..1 (screen y points down).
-                    double dx = x + 0.5 - px, dy = -(y + 0.5 - py);
-                    double a = (dx * by - dy * bx) / det, b = (ax * dy - ay * dx) / det;
-                    if (Math.abs(a) > 1 || Math.abs(b) > 1) {
-                        continue;
-                    }
-                    double u = (a + 1) / 2, v = (1 - b) / 2;
-                    double alpha = (s.shred ? WispTexture.shred(u, v) : WispTexture.haze(u, v)) * s.alpha;
-                    if (alpha <= 0) {
-                        continue;
-                    }
-                    int dst = img.getRGB(x, y);
-                    int r = (int) Math.round(((s.rgb >> 16) & 255) * alpha + ((dst >> 16) & 255) * (1 - alpha));
-                    int g = (int) Math.round(((s.rgb >> 8) & 255) * alpha + ((dst >> 8) & 255) * (1 - alpha));
-                    int bl = (int) Math.round((s.rgb & 255) * alpha + (dst & 255) * (1 - alpha));
-                    img.setRGB(x, y, (r << 16) | (g << 8) | bl);
-                }
-            }
-        }
     }
 
     private static int sky(int y, int h) {

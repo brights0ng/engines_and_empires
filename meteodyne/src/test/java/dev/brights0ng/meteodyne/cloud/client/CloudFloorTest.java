@@ -11,8 +11,8 @@ import dev.brights0ng.meteodyne.cloud.CloudScale;
 
 /**
  * No part of any cloud is drawn below {@link CloudScale#MIN_BASE_Y} (Bright, 2026-10-10): clouds sitting right on the
- * floor used to reach tens of blocks under it, through the vertical warp, a layer sheet's relief, the churn, the voxel
- * lattice and the wisps. Big real-sized clouds on the floor, meshed section by section as the renderer does.
+ * floor used to reach tens of blocks under it, through the vertical warp, a layer sheet's relief, the churn and the
+ * voxel lattice. Big real-sized clouds on the floor, meshed section by section as the renderer does.
  */
 class CloudFloorTest {
 
@@ -103,18 +103,6 @@ class CloudFloorTest {
             int s = CloudVoxelizer.voxelSizeFor(f, 8);
             CloudVoxelizer.Result r = CloudVoxelizer.build(f, s, 1234, (x, y, z, argb) -> { });
             assertTrue(r.isEmpty() || r.minY() >= FLOOR - 0.1, "whole build at voxel " + s + " reaches y " + r.minY());
-        }
-    }
-
-    @Test
-    void wispsStayAboveTheFloor() {
-        CloudField field = CloudField.of(storm());
-        CloudWisps wisps = new CloudWisps(99);
-        for (int t = 0; t < 200; t++) {
-            wisps.tick(field, 0, t, 1000);
-        }
-        for (CloudWisps.Wisp w : wisps.wisps) {
-            assertTrue(CloudWisps.lowest(w) >= FLOOR, "a wisp reaches y " + CloudWisps.lowest(w));
         }
     }
 }

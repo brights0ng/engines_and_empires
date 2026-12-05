@@ -125,24 +125,6 @@ public final class CloudConfig {
             .defineInRange("cloudShadows", 1.0, 0.0, 2.0);
 
     static {
-        BUILDER.pop().comment("Wisps: soft haze along the edges of nearby cumulus and ragged shreds under their bases,",
-                "drifting off and fading. Changes apply live.").push("wisps");
-    }
-
-    public static final ModConfigSpec.BooleanValue WISPS_ENABLED = BUILDER
-            .comment("Whether wisps are drawn.")
-            .define("enabled", true);
-    public static final ModConfigSpec.DoubleValue WISP_DISTANCE = BUILDER
-            .comment("How far away (blocks, to the cloud's edge) cumulus get wisps.")
-            .defineInRange("distance", 300.0, 0.0, 2048.0);
-    public static final ModConfigSpec.DoubleValue WISP_DENSITY = BUILDER
-            .comment("How many wisps a cloud has, as a multiplier (forming and dying clouds have more).")
-            .defineInRange("density", 1.0, 0.0, 5.0);
-    public static final ModConfigSpec.DoubleValue WISP_OPACITY = BUILDER
-            .comment("How opaque the wisps are, as a multiplier.")
-            .defineInRange("opacity", 1.0, 0.0, 3.0);
-
-    static {
         BUILDER.pop().comment("The see-through high clouds: cirrostratus strips and veils, and cirrus. Changes apply live.")
                 .push("veils");
     }
@@ -321,10 +303,6 @@ public final class CloudConfig {
         CloudTuning.creases = CREASES.get();
         CloudTuning.silverLining = SILVER_LINING.get();
         CloudTuning.cloudShadows = CLOUD_SHADOWS.get();
-        CloudTuning.wisps = WISPS_ENABLED.get();
-        CloudTuning.wispDistance = WISP_DISTANCE.get();
-        CloudTuning.wispDensity = WISP_DENSITY.get();
-        CloudTuning.wispOpacity = WISP_OPACITY.get();
         CloudTuning.veilOpacity = VEIL_OPACITY.get();
         dev.brights0ng.meteodyne.rain.RainSlant.averageSeconds = RAIN_SLANT_SECONDS.get();
         dev.brights0ng.meteodyne.rain.RainSlant.maxChangePerSecond = RAIN_SLANT_RATE.get();

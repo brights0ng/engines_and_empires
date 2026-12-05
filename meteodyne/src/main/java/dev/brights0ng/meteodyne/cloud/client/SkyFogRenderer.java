@@ -18,8 +18,8 @@ import net.minecraft.client.renderer.ShaderInstance;
  * sky). One full-screen quad at the far plane, depth-tested so it lands only on the sky (and on terrain
  * {@link FoggedTerrainDepth} pushed back, which is fog colour already), blending the fog colour over it by what the
  * air's fog stops along each direction ({@code sky_fog.fsh}, the same sum as the clouds). Drawn after the fogged-terrain
- * depth and before the clouds, so the clouds (opaque, fogged themselves) and the see-through veils and wisps (faded by
- * the same fog) go over a sky already fogged. Not with a shader pack (it draws its own sky) or inside a cloud.
+ * depth and before the clouds, so the clouds (opaque, fogged themselves) and the see-through veils (faded by the same
+ * fog) go over a sky already fogged. Not with a shader pack (it draws its own sky) or inside a cloud.
  *
  * <p>Cost per frame: one quad, no depth copy. Render thread.
  */

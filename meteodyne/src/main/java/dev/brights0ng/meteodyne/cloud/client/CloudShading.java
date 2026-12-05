@@ -4,8 +4,8 @@ package dev.brights0ng.meteodyne.cloud.client;
  * The clouds' lighting as the shader works it out every frame (clouds.fsh; 2026-10-07 evening, Bright: no steps in
  * the light at dusk, dawn and night): a build stores per vertex the sky's light, how much of the sun's (or moon's)
  * light can reach it at most, how much gets through the cloud toward the light, and its surface direction; which side
- * is lit and the sun's contrast follow the live light. Pure Java, for the wisps (drawn on the CPU) and the tests'
- * renderer; keep in step with clouds.fsh.
+ * is lit and the sun's contrast follow the live light. Pure Java, for the tests' renderer; keep in step with
+ * clouds.fsh.
  */
 public final class CloudShading {
 

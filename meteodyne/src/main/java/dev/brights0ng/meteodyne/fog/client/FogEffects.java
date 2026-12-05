@@ -39,9 +39,12 @@ import net.neoforged.neoforge.common.NeoForge;
  *       snow falling on the camera and the storm's haze ({@link FogTuning#extinction}). Terrain and entities get
  *       exponential fog by the extinction at the camera ({@code fog.glsl}, vanilla's and Sodium's, told by a negative
  *       fog start), scaled by how open the camera is to the sky, with a soft fade at the render edge even in clear
- *       air. Clouds ({@link #bands}), the sky ({@code SkyFogRenderer}) and wisps fade by what gets through along their
- *       own line of sight, so a cloud overhead shows through light rain and not through heavy, and the sky fades with
- *       the clouds in front of it.</li>
+ *       air. Clouds ({@link #bands}), the high veils and the sky ({@code SkyFogRenderer}) fade by what gets through
+ *       along their own line of sight, so a cloud overhead shows through light rain and not through heavy, and the sky
+ *       fades with the clouds in front of it.</li>
+ *   <li><b>Ground fog</b> (fog pass 2): its density and top are kept here, eased from the server's sync, but it has no
+ *       rendering for now (Bright, 2026-12-04: the sprites and the depth pass are gone; a voxel shell renderer is
+ *       being designed). Its colour and extinction helpers stay for that renderer.</li>
  * </ul>
  *
  * <p>With an Iris shader pack the pack draws the terrain's fog: the fog values stay plain (linear, start 0), the sky
@@ -66,8 +69,6 @@ public final class FogEffects {
     private static double groundTop = Double.NEGATIVE_INFINITY;
     /** Seconds over which ground fog eases toward each sync. */
     static final double GROUND_EASE_SECONDS = 15;
-    /** Blocks below the ground fog's top over which the camera's fog fades in. */
-    static final double GROUND_EDGE = 3;
 
     /** The cloud around the camera this frame, or null; and what the frame was. */
     private static CloudInterior.Inside inside;
@@ -106,7 +107,7 @@ public final class FogEffects {
         if (!(ext > 0)) {
             return null;
         }
-        // Slot B stays free: ground fog is drawn by its own pass in its own colour (GroundFogPass).
+        // Slot B stays free: ground fog is not part of the air's bands (it will be drawn by its own renderer).
         return new FogModel.Band[] {new FogModel.Band(ext, GROUND, base), FogModel.Band.NONE};
     }
 
@@ -155,7 +156,7 @@ public final class FogEffects {
     /**
      * Ground fog's colour seen along direction ({@code dx}, {@code dy}, {@code dz}) in light {@code l}: warm only
      * looking toward a low sun (Bright: only fog between the player and the rising sun is orange; never very blue;
-     * the rest doesn't change as the camera turns). As {@code ground_fog.fsh}.
+     * the rest doesn't change as the camera turns).
      */
     public static float[] groundColour(GroundLight l, double dx, double dy, double dz) {
         double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -202,7 +203,7 @@ public final class FogEffects {
 
     /** The air's extinction at the camera, as if out in the open. */
     public static double extinction(float partial) {
-        // Ground fog isn't in it: its pass fogs by each pixel's depth, in its own colour (Bright, 2026-12-04).
+        // Ground fog isn't in it: it is drawn on its own, in its own colour (Bright, 2026-12-04).
         return stormExtinction(partial);
     }
 

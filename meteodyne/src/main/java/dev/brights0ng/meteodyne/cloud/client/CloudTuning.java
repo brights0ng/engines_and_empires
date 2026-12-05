@@ -44,15 +44,6 @@ public final class CloudTuning {
     /** How strongly clouds shade the clouds below them (0 = not at all, 1 = realistic). */
     public static volatile double cloudShadows = 1.0;
 
-    // ---- wisps (CloudWisps)
-    public static volatile boolean wisps = true;
-    /** How far away (blocks, to the cloud's edge) cumulus get wisps. */
-    public static volatile double wispDistance = 300;
-    /** Multiplier on how many wisps a cloud has. */
-    public static volatile double wispDensity = 1.0;
-    /** Multiplier on the wisps' opacity. */
-    public static volatile double wispOpacity = 1.0;
-
     // ---- veils (CloudVeilRenderer: cirrostratus and cirrus)
     /** Multiplier on the see-through high clouds' opacity (0 hides them). */
     public static volatile double veilOpacity = 1.0;

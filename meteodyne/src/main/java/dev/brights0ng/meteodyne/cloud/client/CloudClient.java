@@ -51,21 +51,17 @@ public final class CloudClient {
         dev.brights0ng.meteodyne.rain.client.LocalRainRenderer.tick(level);
         if (!CloudRenderer.active(level)) {
             CloudMeshes.clear();
-            CloudWispRenderer.clear();
             CloudVeilRenderer.clear();
             return;
         }
         Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
         CloudMeshes.tick(level.getGameTime(), camera);
-        CloudWispRenderer.tick(level.getGameTime(), camera);
         CloudVeilRenderer.tick(level, camera);
     }
 
     private static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             CloudMeshes.clear();
-            CloudWispRenderer.clear();
-            dev.brights0ng.meteodyne.fog.client.GroundFogRenderer.clear();
             CloudVeilRenderer.clear();
             dev.brights0ng.meteodyne.cloud.sim.CloudSyncClient.clear();
             dev.brights0ng.meteodyne.rain.LocalWeather.clearClient();
