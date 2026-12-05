@@ -40,16 +40,16 @@ public class GroundFogTest {
         assertTrue(night(0.955, 40).any());
     }
 
-    /** Bright 2026-12-04: fog lingered to mid-morning; it should be gone soon after sunrise. */
+    /** Bright 2026-12-04: fog lingered to mid-morning; all of it gone by day time 500 (6:30). */
     @Test
     void theSunBurnsItOffSoonAfterSunrise() {
-        GroundFog.Fog dawn = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 6, 0, 1);
-        GroundFog.Fog seven = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 7, 0, 1);
-        GroundFog.Fog eight = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 8, 0, 1);
+        GroundFog.Fog dawn = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 5.25, 0, 1);
+        GroundFog.Fog sunrise = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 6, 0, 1);
+        GroundFog.Fog gone = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 6.5, 0, 1);
         GroundFog.Fog evening = GroundFog.of(1.05, 0.95, 1, 0, -3, 40, 0, 20, 0, 1);
-        assertTrue(dawn.density() > 0.9, "thick at sunrise: " + dawn);
-        assertTrue(seven.density() < dawn.density() && seven.any(), "thinning: " + seven);
-        assertFalse(eight.any(), "gone by 8: " + eight);
+        assertTrue(dawn.density() > 0.9, "thick before sunrise: " + dawn);
+        assertTrue(sunrise.density() < dawn.density() && sunrise.any(), "thinning at sunrise: " + sunrise);
+        assertFalse(gone.any(), "gone by 6:30 (day time 500): " + gone);
         assertTrue(evening.any(), "evening fog can form again");
     }
 

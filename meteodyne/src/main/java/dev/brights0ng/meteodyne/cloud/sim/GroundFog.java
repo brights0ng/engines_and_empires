@@ -105,13 +105,16 @@ public final class GroundFog {
         return of(rhNow, rhMean, wind, overcast, excess, hollow, season, hour, subsidence, frequency);
     }
 
-    /** Hours after sunrise (6:00) the sun starts to burn fog off, and how long it takes (Bright: sooner than 9:00). */
-    static final double BURN_START = 6.25;
-    static final double BURN_HOURS = 1.5;
+    /**
+     * When the sun starts to burn fog off, and how long it takes (Bright 2026-12-04: all of it gone by day time 500,
+     * 6:30; sunrise is 6:00): from 5:30, as the dawn light comes, to 6:30.
+     */
+    static final double BURN_START = 5.5;
+    static final double BURN_HOURS = 1.0;
 
     /**
-     * How far the day's sun has burnt off fog at {@code hour}, 0-1: from a quarter hour after sunrise to full by
-     * 7:45, easing off again from 17:00 to 19:00 so evening fog can form. Only a winter cold pool resists it.
+     * How far the day's sun has burnt off fog at {@code hour}, 0-1: from 5:30 to full by 6:30, easing off again from
+     * 17:00 to 19:00 so evening fog can form. Only a winter cold pool resists it.
      */
     public static double burn(double hour) {
         double h = ((hour % 24) + 24) % 24;
