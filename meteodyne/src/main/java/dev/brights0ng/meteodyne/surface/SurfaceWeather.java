@@ -53,10 +53,11 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
  *
  * <h2>How it runs</h2>
  * Every ticking chunk, once a second (staggered by chunk), visits {@link #COLUMNS} random columns: about one visit per
- * column per in-game hour, the cost of vanilla's own tick. What falls is asked at each column visited
- * ({@link LocalWeather}), and counts only once it has had time to fall from its cloud's base since precipitation
- * began reaching the chunk ({@link Onset}); the air temperature is the chunk's at sea level (cached
- * {@link #CACHE_TICKS}) plus each column's height cooling, held below freezing over always-frozen biomes.
+ * column per in-game hour, the cost of vanilla's own tick. What falls is asked once per visit at the chunk's centre
+ * ({@link LocalWeather}; Bright, 2026-12-05: per column isn't worth it), and counts only once it has had time to fall
+ * from its cloud's base since precipitation began reaching the chunk ({@link Onset}); the air temperature is the
+ * chunk's at sea level (cached {@link #CACHE_TICKS}) plus each column's height cooling, held below freezing over
+ * always-frozen biomes.
  *
  * <h2>Per column</h2>
  * <ul>
@@ -146,20 +147,20 @@ public final class SurfaceWeather {
         }
         int cx = cp.getMiddleBlockX();
         int cz = cp.getMiddleBlockZ();
+        int cy = level.getHeight(Heightmap.Types.MOTION_BLOCKING, cx, cz);
+        LocalWeather.Here here = LocalWeather.at(level, cx + 0.5, cy, cz + 0.5);
         WindColumn wind = WindSources.column(level, cx + 0.5, cz + 0.5);
         double windX = wind == null ? 0 : wind.surfaceX();
         double windZ = wind == null ? 0 : wind.surfaceZ();
-        boolean day = level.isDay();
-        boolean anyClouds = !LocalWeather.clouds(level).isEmpty();
+        boolean sunny = level.isDay() && here.cover() < SUNNY_COVER;
+        // Nothing lands before it has had time to fall from the cloud (2026-12-05, Bright: by fall time).
+        long since = ONSETS.computeIfAbsent(level, k -> new Onset()).observe(cp.toLong(), here.falling(),
+                level.getGameTime());
+        boolean arrived = Onset.arrived(since, here.fall());
         RandomSource random = level.random;
         int seaLevel = level.getSeaLevel();
         Ships.Cover ships = Ships.get().area(level, cp.getMinBlockX(), cp.getMinBlockZ(), cp.getMaxBlockX() + 1,
                 cp.getMaxBlockZ() + 1);
-        // What falls is asked at each column (2026-12-05: one answer at the chunk's centre let snow settle up to ~11
-        // blocks outside where it was drawn falling).
-        BlockPos[] tops = new BlockPos[COLUMNS];
-        LocalWeather.Here[] heres = new LocalWeather.Here[COLUMNS];
-        boolean anyFalling = false;
         for (int i = 0; i < COLUMNS; i++) {
             int x = cp.getMinBlockX() + random.nextInt(16);
             int z = cp.getMinBlockZ() + random.nextInt(16);
@@ -167,21 +168,6 @@ public final class SurfaceWeather {
             if (!level.isAreaLoaded(top.below(), 1)) {
                 continue;
             }
-            tops[i] = top;
-            heres[i] = anyClouds ? LocalWeather.at(level, x + 0.5, top.getY(), z + 0.5) : LocalWeather.Here.NONE;
-            anyFalling |= heres[i].falling();
-        }
-        // Nothing lands before it has had time to fall from the cloud (2026-12-05, Bright: by fall time).
-        long since = ONSETS.computeIfAbsent(level, k -> new Onset()).observe(cp.toLong(), anyFalling,
-                level.getGameTime());
-        for (int i = 0; i < COLUMNS; i++) {
-            BlockPos top = tops[i];
-            if (top == null) {
-                continue;
-            }
-            LocalWeather.Here here = heres[i];
-            int x = top.getX();
-            int z = top.getZ();
             BlockPos underCanopy = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                     new BlockPos(x, 0, z));
             Holder<Biome> biome = level.getBiome(top);
@@ -189,7 +175,7 @@ public final class SurfaceWeather {
             Precip falling = null;
             // Under a ship: sheltered (and shaded).
             boolean underShip = !ships.isEmpty() && ships.top(x, z) > top.getY();
-            if (here.falling() && !underShip && Onset.arrived(since, here.fall())) {
+            if (here.falling() && !underShip && arrived) {
                 falling = here.precip();
                 if (LocalWeather.forced == null
                         && (falling == Precip.RAIN || falling == Precip.MIXED || falling == Precip.SNOW)) {
@@ -197,7 +183,6 @@ public final class SurfaceWeather {
                     falling = Precip.decide(t, 0, 0);
                 }
             }
-            boolean sunny = day && here.cover() < SUNNY_COVER;
             // Nearby fires, lava and ice change what the ground does, not what falls (8e-3)
             visit(level, top, underCanopy, new Column(HeatField.apply(level, top, t), falling, here.strength(),
                     sunny && !underShip, windX, windZ), random, true);
