@@ -95,11 +95,26 @@ public final class FogEffects {
     }
 
     /**
+     * Whether the game's own fog has the camera (2026-12-05, Bright: clouds showed underwater and in lava): in water,
+     * lava or powder snow, or blind or in darkness. The clouds then fade by the game's fog like everything else, the
+     * fogged-terrain depth and sky fog passes are off, and the air's bands are none.
+     */
+    public static boolean gameFog(Camera camera) {
+        return camera.getFluidInCamera() != FogType.NONE || blinded(camera);
+    }
+
+    /** {@link #gameFog} for the main camera. */
+    public static boolean gameFog() {
+        return gameFog(Minecraft.getInstance().gameRenderer.getMainCamera());
+    }
+
+    /**
      * The air's fog bands now (outdoors or not: what is seen through a window is out there), or null when the pack's
-     * fog is off, the camera is inside a cloud (the in-cloud fog does it) or there is no fog.
+     * fog is off, the camera is inside a cloud (the in-cloud fog does it), the game's own fog has it ({@link #gameFog})
+     * or there is no fog.
      */
     public static FogModel.Band[] bands() {
-        if (!FogTuning.enabled || inside != null) {
+        if (!FogTuning.enabled || inside != null || gameFog()) {
             return null;
         }
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
@@ -179,6 +194,12 @@ public final class FogEffects {
      */
     public static double skyTint(float partial) {
         if (!FogTuning.enabled) {
+            return 0;
+        }
+        // Water takes the storm's tint (Bright, 2026-12-05); lava, powder snow, blindness and darkness keep their own.
+        Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+        FogType fluid = camera.getFluidInCamera();
+        if ((fluid != FogType.NONE && fluid != FogType.WATER) || blinded(camera)) {
             return 0;
         }
         // Ground fog keeps the sky's own fog colour (a pale morning grey), not the storm's.

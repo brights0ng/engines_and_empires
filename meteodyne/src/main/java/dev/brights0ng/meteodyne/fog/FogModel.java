@@ -179,17 +179,27 @@ public final class FogModel {
 
     /**
      * The fog start that tells {@code fog.glsl} (vanilla's and Sodium's) to use the exponential fog with extinction
-     * {@code ext}: negative, so anything else's fog (water, lava, other mods, all with a start of 0 or more) keeps
-     * vanilla's linear ramp.
+     * {@code ext}: {@code -(MARK + SCALE x ext)}, at or below {@link #MARK} so anything else's fog keeps vanilla's
+     * linear ramp. Not merely "negative" (2026-12-05): vanilla's water fog (and lava's in spectator) starts at -8, which
+     * read as extinction 8 per block and turned the water solid blue a block away.
      */
     public static float encodeStart(double ext) {
-        return (float) -(Math.max(0, ext) + FLOOR);
+        return (float) -(MARK + SCALE * Math.max(0, ext));
     }
 
     /** The extinction a negative fog start stands for. */
     public static double decodeStart(float start) {
-        return Math.max(0, -start - FLOOR);
+        return Math.max(0, (-start - MARK) / SCALE);
     }
+
+    /** Whether a fog start is {@link #encodeStart}'s (as the shaders test it: {@code fogStart < -MARK + 0.5}). */
+    public static boolean encoded(float start) {
+        return start < -MARK + 0.5;
+    }
+
+    /** {@link #encodeStart}'s offset and scale; keep in step with {@code fog.glsl} and {@code sodium_fog.glsl}. */
+    static final double MARK = 1000;
+    static final double SCALE = 1000;
 
     static double smoothstep(double e0, double e1, double v) {
         if (e1 <= e0) {

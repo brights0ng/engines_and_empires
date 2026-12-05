@@ -1,15 +1,15 @@
 #version 150
 
 // Meteodyne's fog (overhaul 2026-12-04, Bright: realistic and gradual instead of vanilla's abrupt band at the edge of
-// the render distance). Vanilla's include, with one addition: a NEGATIVE fog start means exponential fog, with the
-// extinction (per block) = -start - 1e-6 (FogModel.encodeStart), fading to full over the last fifth before the fog's
-// end so chunk edges never show. Any start of 0 or more (water, lava, blindness, other mods, Meteodyne's in-cloud fog)
-// keeps vanilla's linear ramp exactly. Keep in step with FogModel.terrainFog and Sodium's copy
+// the render distance). Vanilla's include, with one addition: a fog start at or below -1000 means exponential fog, with
+// the extinction (per block) = (-start - 1000) / 1000 (FogModel.encodeStart), fading to full over the last fifth before
+// the fog's end so chunk edges never show. Any other start (water's -8, lava, blindness, other mods, Meteodyne's
+// in-cloud fog) keeps vanilla's linear ramp exactly. Keep in step with FogModel.terrainFog and Sodium's copy
 // (meteodyne:shaders/sodium_fog.glsl).
 
 float meteodyne_fog_amount(float vertexDistance, float fogStart, float fogEnd) {
-    if (fogStart < 0.0) {
-        float ext = max(-fogStart - 1e-6, 0.0);
+    if (fogStart < -999.5) {
+        float ext = max((-fogStart - 1000.0) / 1000.0, 0.0);
         float expFog = 1.0 - exp(-ext * max(vertexDistance, 0.0));
         float edge = smoothstep(fogEnd * 0.8, fogEnd, vertexDistance);
         return 1.0 - (1.0 - expFog) * (1.0 - edge);

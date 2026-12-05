@@ -110,8 +110,12 @@ class FogModelTest {
         for (double ext : new double[] {0, 1e-4, 0.0078, 0.078, 0.3}) {
             float s = FogModel.encodeStart(ext);
             assertTrue(s < 0);
+            assertTrue(FogModel.encoded(s));
             assertEquals(ext, FogModel.decodeStart(s), Math.max(1e-6, ext * 1e-5));
         }
+        // Vanilla's own negative starts (water, spectator lava: -8) are not ours.
+        assertTrue(!FogModel.encoded(-8f));
+        assertTrue(!FogModel.encoded(0f));
     }
 
     @Test

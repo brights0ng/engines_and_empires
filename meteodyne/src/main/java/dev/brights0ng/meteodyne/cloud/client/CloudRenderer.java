@@ -109,17 +109,23 @@ public final class CloudRenderer {
         double time = level.getGameTime() + partial;
         Vec3 camera = event.getCamera().getPosition();
         boolean shaders = IrisCompat.packInUse();
+        // In water, lava, powder snow, blind or in darkness the game's fog has the camera (2026-12-05).
+        boolean gameFog = dev.brights0ng.meteodyne.fog.client.FogEffects.gameFog(event.getCamera());
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
             if (active(level) && !shaders) {
-                // Terrain the fog has fully hidden mustn't hide the clouds behind it.
-                FoggedTerrainDepth.apply(event.getModelViewMatrix(), event.getProjectionMatrix());
-                // The sky fogged by direction, under the clouds (fog overhaul, 2026-12-04).
-                SkyFogRenderer.apply(event.getModelViewMatrix(), event.getProjectionMatrix(), camera.y);
-                drawAll(level, event, camera, time, partial);
+                if (!gameFog) {
+                    // Terrain the fog has fully hidden mustn't hide the clouds behind it. Not under the game's fog:
+                    // water's and lava's end so near that this cleared nearly all terrain and the clouds showed
+                    // through the ground.
+                    FoggedTerrainDepth.apply(event.getModelViewMatrix(), event.getProjectionMatrix());
+                    // The sky fogged by direction, under the clouds (fog overhaul, 2026-12-04).
+                    SkyFogRenderer.apply(event.getModelViewMatrix(), event.getProjectionMatrix(), camera.y);
+                }
+                drawAll(level, event, camera, time, partial, gameFog);
             }
         } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             if (active(level) && shaders) {
-                drawAll(level, event, camera, time, partial);
+                drawAll(level, event, camera, time, partial, gameFog);
             }
             if (!shaders) {
                 // Ground fog's voxel tiers (2026-12-04), over water and glass too.
@@ -131,15 +137,17 @@ public final class CloudRenderer {
     }
 
     private static void drawAll(ClientLevel level, RenderLevelStageEvent event, Vec3 camera, double time,
-                                float partial) {
+                                float partial, boolean gameFog) {
         drawClouds(level, event.getModelViewMatrix(), event.getProjectionMatrix(), event.getFrustum(), camera, time,
-                partial);
-        // The see-through high clouds, over the voxel clouds' depth.
-        CloudVeilRenderer.render(event.getModelViewMatrix(), event.getProjectionMatrix(), camera, partial);
+                partial, gameFog);
+        // The see-through high clouds, over the voxel clouds' depth. Far past any water or lava fog: not drawn then.
+        if (!gameFog) {
+            CloudVeilRenderer.render(event.getModelViewMatrix(), event.getProjectionMatrix(), camera, partial);
+        }
     }
 
     private static void drawClouds(ClientLevel level, Matrix4f modelView, Matrix4f projection, Frustum frustum,
-                                   Vec3 camera, double time, float partial) {
+                                   Vec3 camera, double time, float partial, boolean gameFog) {
         if (shader == null) {
             return;
         }
@@ -151,9 +159,10 @@ public final class CloudRenderer {
         double[] sun = CloudColours.sun(h);
         shader.safeGetUniform("SkyColor").set((float) (sky[0] * dim), (float) (sky[1] * dim), (float) (sky[2] * dim));
         shader.safeGetUniform("SunColor").set((float) (sun[0] * dim), (float) (sun[1] * dim), (float) (sun[2] * dim));
-        if (dev.brights0ng.meteodyne.fog.client.FogEffects.insideCloud() != null) {
+        if (gameFog || dev.brights0ng.meteodyne.fog.client.FogEffects.insideCloud() != null) {
             // Inside a cloud its faces (holes, the far wall) fade into the fog like everything else, in every
-            // direction: the game's fog, which the in-cloud fog has just set.
+            // direction: the game's fog, which the in-cloud fog has just set. Likewise in water, lava and the like
+            // (2026-12-05, Bright: fade with the game's fog, not hide), so a cloud past the water's fog is fog colour.
             shader.safeGetUniform("CloudFogStart").set(RenderSystem.getShaderFogStart());
             shader.safeGetUniform("CloudFogEnd").set(Math.max(RenderSystem.getShaderFogEnd(), 0.5f));
             shader.safeGetUniform("CloudFogSphere").set(1f);
@@ -165,8 +174,13 @@ public final class CloudRenderer {
         shader.safeGetUniform("Flash").set(0f);
         // The air's fog (rain, snow, haze) along each line of sight (fog overhaul, 2026-12-04).
         dev.brights0ng.meteodyne.fog.client.FogEffects.uploadAirFog(shader, camera.y);
-        // Lightning's local glow (weather phase 6c).
+        // Lightning's local glow (weather phase 6c); none under the game's fog (it is added past the fog).
         dev.brights0ng.meteodyne.lightning.client.ClientLightning.upload(shader, camera);
+        if (gameFog) {
+            for (String flash : new String[] {"FlashA", "FlashB", "FlashC", "FlashD"}) {
+                shader.safeGetUniform(flash).set(0f, 0f, 0f, 0f);
+            }
+        }
         CloudLight light = CloudLight.at(level.getTimeOfDay(partial));
         shader.safeGetUniform("LightDir").set((float) light.x(), (float) light.y(), (float) light.z());
         shader.safeGetUniform("LightStrength").set((float) light.strength());
