@@ -65,6 +65,8 @@ public final class GroundFogShells {
     static final double MAX_TIER_PATH = 24;
     /** SHELLS: each face stands for this many blocks of its tier's step. */
     static final double SHELL_PATH = 8;
+    /** A build time long before any game time. */
+    private static final long NEVER = Long.MIN_VALUE / 4;
 
     private static ShaderInstance shellShader;
     private static ShaderInstance compositeShader;
@@ -86,7 +88,8 @@ public final class GroundFogShells {
     /** The drawn mesh and what it was built from (its mesh already uploaded and closed). */
     private static Built live;
     private static VertexBuffer buffer;
-    private static long lastBuildTick = Long.MIN_VALUE;
+    /** When the last rebuild started (far in the past at first; MIN_VALUE would overflow {@code now - it}). */
+    private static long lastBuildTick = NEVER;
     private static double centreX = Double.NaN, centreZ = Double.NaN;
     /** Ground newly worked out in the region since the last rebuild started. */
     private static boolean groundChanged;
@@ -263,7 +266,7 @@ public final class GroundFogShells {
             buffer = null;
         }
         centreX = centreZ = Double.NaN;
-        lastBuildTick = Long.MIN_VALUE;
+        lastBuildTick = NEVER;
     }
 
     // ---- per frame ------------------------------------------------------------------------------------------------
