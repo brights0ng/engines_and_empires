@@ -193,6 +193,10 @@ public final class CloudRenderer {
             return;
         }
         Uniform bias = shader.getUniform("DepthBias");
+        // Cross-fades and dissolves (CloudMeshes, Dissolves): the noise range of fragments kept, and where the noise
+        // pattern is (the frame's position, wrapped: the pattern repeats every NOISE_PERIOD blocks).
+        Uniform dissolve = shader.getUniform("DissolveRange");
+        Uniform noiseOrigin = shader.getUniform("NoiseOrigin");
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
         RenderSystem.disableBlend();
@@ -220,6 +224,12 @@ public final class CloudRenderer {
                         bias.set((float) (d.depthLayer() * 2 * Math.scalb(1.0, -23)));
                         bias.upload();
                     }
+                    if (dissolve != null && noiseOrigin != null) {
+                        dissolve.set(d.dissolveLo(), d.dissolveHi());
+                        dissolve.upload();
+                        noiseOrigin.set(wrap(x), wrap(z));
+                        noiseOrigin.upload();
+                    }
                     offsetSet = true;
                 }
                 s.buffer.bind();
@@ -242,6 +252,15 @@ public final class CloudRenderer {
         double light = Math.max(0, Math.min(1, Math.cos(day * Math.PI * 2) * 2 + 0.5));
         double dim = 1 - 0.15 * level.getRainLevel(partial) - 0.1 * level.getThunderLevel(partial);
         return new Vec3((light * 0.9 + 0.1) * dim, (light * 0.9 + 0.1) * dim, (light * 0.85 + 0.15) * dim);
+    }
+
+    /** The dissolve noise's period, blocks: a multiple of its cell sizes (clouds.fsh), small enough for floats. */
+    static final int NOISE_PERIOD = 4096;
+
+    /** {@code v} wrapped into [0, {@link #NOISE_PERIOD}). */
+    static float wrap(double v) {
+        double w = v - NOISE_PERIOD * Math.floor(v / NOISE_PERIOD);
+        return (float) w;
     }
 
     private CloudRenderer() {

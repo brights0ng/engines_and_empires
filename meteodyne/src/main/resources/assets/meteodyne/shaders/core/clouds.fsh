@@ -26,6 +26,13 @@
 // fog colour by what gets through the rain, snow and haze along its line of sight (air_fog.glsl, FogEffects.bands),
 // so a cloud overhead shows through light rain and not through heavy, and the horizon goes first. This replaces the
 // 2026-10-09 storm fog, which counted only the storm's haze and faked the overhead column with a height weight.
+//
+// Dissolves (2026-12-05, Bright: clouds popped in and out): a fragment is kept only if the dissolve noise at its place
+// on the cloud is in DissolveRange [x, y). When a new mesh of a cloud replaces the old one the two cross-fade: the old
+// keeps [t, 2), the new [-1, t), t rising 0 to 1 (CloudMeshes), so each spot shows exactly one of them and the change
+// sweeps across the cloud like erosion. Meshes taken down keep a shrinking range. Opaque: discarded, not blended.
+// The noise is value noise in 32- and 8-block cells, repeating every 4096 blocks (CloudRenderer.NOISE_PERIOD: the
+// frame's position is wrapped by it), evened out over [0, 1).
 
 uniform vec4 ColorModulator;
 uniform vec4 FogColor;
@@ -43,17 +50,56 @@ uniform vec4 FlashB;
 uniform vec4 FlashC;
 uniform vec4 FlashD;
 uniform vec4 FlashRadii;
+uniform vec2 DissolveRange;
 
 in vec4 vertexColor;
 in vec3 vertexNormal;
 in float vertexDistance;
 in vec3 viewVector;
+in vec3 noisePos;
 
 out vec4 fragColor;
 
 const float WRAP = 0.35;
 const float BELOW = 0.2;
 const vec3 FLASH_COLOR = vec3(0.88, 0.92, 1.0);
+
+// A hash of lattice point c (pcg3d), 0-1.
+float hash3(ivec3 c) {
+    uvec3 v = uvec3(c) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return float((v.x ^ v.y ^ v.z) & 0xFFFFFFu) / 16777216.0;
+}
+
+// Value noise in cells of `cell` blocks, repeating every `period` cells, 0-1.
+float valueNoise(vec3 p, float cell, int period) {
+    vec3 q = p / cell;
+    vec3 f = fract(q);
+    ivec3 i = ivec3(floor(q));
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float n[8];
+    for (int k = 0; k < 8; k++) {
+        ivec3 o = ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        ivec3 c = i + o;
+        c = c - period * ivec3(floor(vec3(c) / float(period)));
+        n[k] = hash3(c);
+    }
+    return mix(mix(mix(n[0], n[1], u.x), mix(n[2], n[3], u.x), u.y),
+               mix(mix(n[4], n[5], u.x), mix(n[6], n[7], u.x), u.y), u.z);
+}
+
+float dissolveNoise(vec3 p) {
+    float n = 0.65 * valueNoise(p, 32.0, 128) + 0.35 * valueNoise(p, 8.0, 512);
+    // About normal around 0.5 (sd 0.14): a logistic fit of its spread evens it out, so the share of a cloud kept
+    // follows the fade's progress (measured: within about 0.02 of it).
+    return min(1.0 / (1.0 + exp(-12.5 * (n - 0.5))), 0.9999);
+}
 
 float glowOf(vec4 flash, float radius) {
     if (flash.w <= 0.0) {
@@ -64,6 +110,12 @@ float glowOf(vec4 flash, float radius) {
 }
 
 void main() {
+    if (DissolveRange.x > -0.5 || DissolveRange.y < 1.5) {
+        float d = dissolveNoise(noisePos);
+        if (d < DissolveRange.x || d >= DissolveRange.y) {
+            discard;
+        }
+    }
     float nl = length(vertexNormal);
     vec3 n = nl > 1e-4 ? vertexNormal / nl : vec3(0.0, 1.0, 0.0);
     vec3 l = LightDir;

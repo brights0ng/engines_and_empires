@@ -56,6 +56,16 @@ import net.minecraft.world.phys.Vec3;
  * steps instead of holding up the small clouds. Sections that came out empty are left out for a few generations.
  * A formation's first generation doesn't wait for the budget. Moving costs nothing: meshes are built around the
  * anchor and drawn wherever it is.
+ *
+ * <h2>Dissolves</h2>
+ * Nothing appears or disappears in one frame (2026-12-05, Bright: clouds popped in and out, a thinning stratus deck
+ * vanished at once). When a generation is swapped in, the one it replaces stays drawn and the two cross-fade through
+ * a noise pattern fixed to the cloud ({@code clouds.fsh}): the old one keeps the fragments whose noise is above the
+ * fade's progress, the new one those below, so each spot of the cloud shows one or the other and the change sweeps
+ * across it like erosion. The fade takes half the time since the last generation, between {@link #FADE_MIN_TICKS}
+ * and {@link #FADE_MAX_TICKS}; a formation's first meshes fade in over {@link #FADE_MAX_TICKS}. Meshes taken down
+ * (nothing of the formation is visible any more, or it left) dissolve away over {@link #FADE_MAX_TICKS} too
+ * ({@link #RETIRED}). All in the opaque pass: fragments are discarded, nothing is blended.
  */
 public final class CloudMeshes {
 
@@ -84,6 +94,24 @@ public final class CloudMeshes {
     private static ThreadPoolExecutor mesher;
 
     private static final Map<UUID, Formation> FORMATIONS = new HashMap<>();
+
+    /** The shortest and longest cross-fade between two generations, and a first appearance's or removal's, ticks. */
+    static final double FADE_MIN_TICKS = RebuildSchedule.FADE_MIN_TICKS;
+    static final double FADE_MAX_TICKS = RebuildSchedule.FADE_MAX_TICKS;
+
+    /**
+     * Meshes taken down, dissolving away: kept, keeping the fragments whose noise is in [{@code lo}, {@code hi}),
+     * {@code lo} rising from {@code lo0} to {@code hi} over {@code ticks} from {@code start}; drawn around {@code frame}
+     * (or {@code fallback}'s course once that cloud is gone).
+     */
+    record Retired(List<Section> sections, UUID frame, CloudShape fallback, long start, double ticks, double lo0,
+                   double hi) {
+        double progress(double time) {
+            return clamp01((time - start) / Math.max(1, ticks));
+        }
+    }
+
+    private static final List<Retired> RETIRED = new ArrayList<>();
 
     /** Unspent build budget, seconds of build time; refills by the budget's share of each tick. */
     private static double budget;
@@ -177,6 +205,24 @@ public final class CloudMeshes {
         CloudField liveField;
         /** The voxel size of every section it planned (empty sky culled), by section key. */
         Map<Long, Integer> liveVoxels = Map.of();
+
+        // ---- the cross-fade (see Dissolves in the class comment)
+        /** The generation {@link #live} replaced, fading out, and the frame it is drawn around (and its course). */
+        List<Section> fading = new ArrayList<>();
+        UUID fadingFrame;
+        CloudShape fadingFallback;
+        /** When the cross-fade (or fade-in) started (game tick; MIN_VALUE: none), how long it takes, from where. */
+        long fadeStart = Long.MIN_VALUE;
+        double fadeTicks = FADE_MAX_TICKS;
+        double fadeFrom;
+
+        /** How far the fade is at {@code time}: 0 just swapped, 1 done (or none). */
+        double fadeProgress(double time) {
+            if (fadeStart == Long.MIN_VALUE) {
+                return 1;
+            }
+            return clamp01(fadeFrom + (time - fadeStart) / Math.max(1, fadeTicks));
+        }
     }
 
     /** One section's mesh. */
@@ -279,11 +325,18 @@ public final class CloudMeshes {
      * What {@link CloudRenderer} draws: sections' uploaded meshes, and where their local origin (the anchor they were
      * built around, as drawn) is now.
      */
-    record Drawable(double x, double z, List<Section> sections, int depthLayer) {
+    record Drawable(double x, double z, List<Section> sections, int depthLayer, float dissolveLo, float dissolveHi) {
     }
 
-    /** How long an orphaned formation's meshes are kept at most (ticks). */
-    static final int ORPHAN_TICKS = 200;
+    /** Draws everything: no fragment's noise is outside [-1, 2). */
+    static final float KEEP_ALL_LO = -1;
+    static final float KEEP_ALL_HI = 2;
+
+    /**
+     * How long an orphaned formation's meshes are kept at most (ticks): 60 s (2026-12-05; was 10 s, less than a big
+     * deck's first generation can take, so it could go undrawn in between).
+     */
+    static final int ORPHAN_TICKS = 1200;
     /**
      * Where a section build goes in the order (lower first): first generations ahead of everything, nearest first;
      * then rebuilds by {@link RebuildSchedule#score} (2026-10-08; replaced "older than 4 rebuild gaps first"). Every
@@ -324,7 +377,8 @@ public final class CloudMeshes {
         CPU[loadTick] = 0;
         BUILDS[loadTick] = 0;
         TICK_STATE[loadTick] = TICK_IDLE;
-        collectFinished();
+        collectFinished(gameTime);
+        endFades(gameTime);
 
         List<CloudFormation> formations = CloudTracker.formations();
         Set<UUID> present = new HashSet<>();
@@ -367,7 +421,9 @@ public final class CloudMeshes {
             }
             if (fe.bounds == null && fe.gen == null && !fe.live.isEmpty()) {
                 // Nothing in it is visible any more (a layer thinned away): take its meshes down instead of leaving
-                // the last ones drawn for good (2026-10-08: a dissolved stratocumulus stayed up, 21 s stale).
+                // the last ones drawn for good (2026-10-08: a dissolved stratocumulus stayed up, 21 s stale), and let
+                // them dissolve away rather than vanish (2026-12-05).
+                retire(fe, gameTime);
                 releaseAll(fe);
             }
             if (fe.gen != null || fe.bounds == null) {
@@ -588,31 +644,77 @@ public final class CloudMeshes {
                 }
             }
             if (fe.live.isEmpty() || covered || gameTime - fe.orphanedAt > ORPHAN_TICKS || gameTime < fe.orphanedAt) {
+                retire(fe, gameTime);
                 releaseAll(fe);
                 it.remove();
             }
         }
     }
 
-    /** The formations with meshes, at their frames' drawn positions at time {@code time}. */
+    /**
+     * The meshes to draw at time {@code time}, each at its frame's drawn position, with the noise range of its
+     * fragments to keep: every formation's drawn generation, the one it is cross-fading from, and meshes dissolving
+     * away.
+     */
     static List<Drawable> drawables(double time) {
         List<Drawable> out = new ArrayList<>();
         for (Formation fe : FORMATIONS.values()) {
-            if (fe.live.isEmpty() || fe.liveFrame == null) {
-                continue;
+            double p = fe.fadeProgress(time);
+            if (!fe.live.isEmpty() && fe.liveFrame != null) {
+                add(out, fe.live, fe.liveFrame, fe.liveFrom == null ? null : fe.liveFrom.anchor(), time,
+                        KEEP_ALL_LO, p < 1 ? (float) p : KEEP_ALL_HI);
             }
-            double x = CloudTracker.drawnX(fe.liveFrame, time);
-            double z = CloudTracker.drawnZ(fe.liveFrame, time);
-            if (!Double.isFinite(x) || !Double.isFinite(z)) {
-                continue;
+            if (!fe.fading.isEmpty() && p < 1) {
+                add(out, fe.fading, fe.fadingFrame, fe.fadingFallback, time, (float) p, KEEP_ALL_HI);
             }
-            // Overlapping clouds' faces at the same height would z-fight: each formation gets one of a few depth
-            // layers from its id, so one consistently wins (CloudRenderer, clouds.vsh).
-            int layer = (int) Math.floorMod(fe.liveFrame.getLeastSignificantBits() ^ fe.liveFrame.getMostSignificantBits(),
-                    (long) DEPTH_LAYERS);
-            out.add(new Drawable(x, z, fe.live, layer));
+        }
+        for (Retired r : RETIRED) {
+            double lo = r.lo0() + (r.hi() - r.lo0()) * r.progress(time);
+            add(out, r.sections(), r.frame(), r.fallback(), time, (float) lo, (float) r.hi());
         }
         return out;
+    }
+
+    private static void add(List<Drawable> out, List<Section> sections, UUID frame, CloudShape fallback, double time,
+                            float lo, float hi) {
+        double x = frameX(frame, fallback, time);
+        double z = frameZ(frame, fallback, time);
+        if (!Double.isFinite(x) || !Double.isFinite(z) || lo >= hi) {
+            return;
+        }
+        out.add(new Drawable(x, z, sections, depthLayer(frame), lo, hi));
+    }
+
+    /**
+     * Where meshes built around cloud {@code frame} are drawn at time {@code time}: where that cloud is, or, once it is
+     * gone (dissolved away), where its last known course {@code fallback} takes it (2026-12-05: the whole sheet went
+     * undrawn when the cloud its meshes were laid out around dissolved, until the next generation).
+     */
+    static double frameX(UUID frame, CloudShape fallback, double time) {
+        double x = CloudTracker.drawnX(frame, time);
+        return Double.isFinite(x) || fallback == null ? x : fallback.xAt(time);
+    }
+
+    static double frameZ(UUID frame, CloudShape fallback, double time) {
+        double z = CloudTracker.drawnZ(frame, time);
+        return Double.isFinite(z) || fallback == null ? z : fallback.zAt(time);
+    }
+
+    /** Where formation {@code fe}'s drawn meshes are (its frame), x and z, at {@code time}. */
+    static double liveX(Formation fe, double time) {
+        return frameX(fe.liveFrame, fe.liveFrom == null ? null : fe.liveFrom.anchor(), time);
+    }
+
+    static double liveZ(Formation fe, double time) {
+        return frameZ(fe.liveFrame, fe.liveFrom == null ? null : fe.liveFrom.anchor(), time);
+    }
+
+    /**
+     * Overlapping clouds' faces at the same height would z-fight: each frame gets one of a few depth layers from its id,
+     * so one consistently wins (CloudRenderer, clouds.vsh).
+     */
+    private static int depthLayer(UUID frame) {
+        return (int) Math.floorMod(frame.getLeastSignificantBits() ^ frame.getMostSignificantBits(), (long) DEPTH_LAYERS);
     }
 
     /** How many depth layers overlapping formations are spread over (see {@link Drawable#depthLayer}). */
@@ -621,9 +723,15 @@ public final class CloudMeshes {
     /** Frees every mesh (leaving a world, turning the renderer off). */
     public static void clear() {
         for (Formation fe : FORMATIONS.values()) {
+            closeAll(fe.fading);
+            fe.fading = new ArrayList<>();
             releaseAll(fe);
         }
         FORMATIONS.clear();
+        for (Retired r : RETIRED) {
+            closeAll(r.sections());
+        }
+        RETIRED.clear();
     }
 
     /**
@@ -722,7 +830,7 @@ public final class CloudMeshes {
         return Math.round(100.0 * ticks / LOAD_WINDOW);
     }
 
-    private static void collectFinished() {
+    private static void collectFinished(long gameTime) {
         for (Formation fe : FORMATIONS.values()) {
             Generation g = fe.gen;
             if (g == null) {
@@ -791,10 +899,8 @@ public final class CloudMeshes {
                 g.done.add(s);
             }
             if (g.finished()) {
-                // Swap the whole formation at once.
-                for (Section s : fe.live) {
-                    close(s);
-                }
+                // Swap the whole formation at once, cross-fading from the meshes it replaces (Dissolves).
+                startFade(fe, g, gameTime);
                 fe.live = g.done;
                 fe.liveFrame = g.from.anchor().id();
                 fe.liveStart = g.startTick;
@@ -878,6 +984,78 @@ public final class CloudMeshes {
                     || meshed.contains(key(sx, sy, sz + 1)) || meshed.contains(key(sx, sy, sz - 1));
             e.setValue(RebuildSchedule.touching(e.getValue(), near, g.index));
         }
+    }
+
+    /**
+     * Generation {@code g} is about to replace {@code fe}'s drawn meshes at {@code gameTime}: they become the ones
+     * fading out, over half the time since their own generation started (clamped). A fade still going on is cut short:
+     * its oldest meshes go, and the new fade carries on from where it was, so nothing shown jumps back in.
+     */
+    private static void startFade(Formation fe, Generation g, long gameTime) {
+        double p = fe.fadeProgress(gameTime);
+        closeAll(fe.fading);
+        fe.fading = new ArrayList<>();
+        boolean had = !fe.live.isEmpty() && fe.liveFrame != null;
+        if (had) {
+            fe.fading = fe.live;
+            fe.fadingFrame = fe.liveFrame;
+            fe.fadingFallback = fe.liveFrom == null ? null : fe.liveFrom.anchor();
+        }
+        fe.fadeFrom = p < 1 ? p : 0;
+        fe.fadeStart = gameTime;
+        fe.fadeTicks = RebuildSchedule.fadeTicks(had && fe.liveStart != Long.MIN_VALUE ? g.startTick - fe.liveStart : -1);
+    }
+
+    /** Ends finished fades: frees the meshes faded out, and the dissolved-away ones. */
+    private static void endFades(long gameTime) {
+        for (Formation fe : FORMATIONS.values()) {
+            if (fe.fadeStart != Long.MIN_VALUE && fe.fadeProgress(gameTime) >= 1) {
+                closeAll(fe.fading);
+                fe.fading = new ArrayList<>();
+                fe.fadeStart = Long.MIN_VALUE;
+            }
+        }
+        Iterator<Retired> it = RETIRED.iterator();
+        while (it.hasNext()) {
+            Retired r = it.next();
+            if (r.progress(gameTime) >= 1) {
+                closeAll(r.sections());
+                it.remove();
+            }
+        }
+    }
+
+    /**
+     * Takes {@code fe}'s meshes down at {@code gameTime} by letting them dissolve away ({@link #RETIRED}) from what is
+     * shown now: a generation still fading in keeps only its part shown so far, and one fading out goes on from there.
+     */
+    private static void retire(Formation fe, long gameTime) {
+        double p = fe.fadeProgress(gameTime);
+        if (!fe.live.isEmpty() && fe.liveFrame != null) {
+            RETIRED.add(new Retired(fe.live, fe.liveFrame, fe.liveFrom == null ? null : fe.liveFrom.anchor(), gameTime,
+                    FADE_MAX_TICKS, 0, p < 1 ? p : 1));
+        } else {
+            closeAll(fe.live);
+        }
+        if (!fe.fading.isEmpty() && p < 1) {
+            RETIRED.add(new Retired(fe.fading, fe.fadingFrame, fe.fadingFallback, gameTime,
+                    FADE_MAX_TICKS * (1 - p), p, 1));
+        } else {
+            closeAll(fe.fading);
+        }
+        fe.live = new ArrayList<>();
+        fe.fading = new ArrayList<>();
+        fe.fadeStart = Long.MIN_VALUE;
+    }
+
+    private static void closeAll(List<Section> sections) {
+        for (Section s : sections) {
+            close(s);
+        }
+    }
+
+    static double clamp01(double v) {
+        return v < 0 ? 0 : Math.min(1, v);
     }
 
     private static void releaseAll(Formation fe) {

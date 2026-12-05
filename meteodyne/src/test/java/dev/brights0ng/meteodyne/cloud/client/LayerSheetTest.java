@@ -213,4 +213,75 @@ class LayerSheetTest {
             }
         }
     }
+
+    // ---- stable ids and anchors (2026-12-05: whole decks were rebuilt from scratch when one cloud joined or left) --
+
+    /** Groups {@code clouds} as the tracker does from one tick to the next, with last tick's {@code ids}/{@code anchors}. */
+    private static List<CloudFormation> regroup(List<SimCloud> clouds, Map<UUID, UUID> ids, Map<UUID, UUID> anchors) {
+        List<CloudFormation> f = CloudTracker.group(regions(clouds, 0), 0, ids, anchors);
+        ids.clear();
+        anchors.clear();
+        for (CloudFormation x : f) {
+            anchors.put(x.regionId(), x.anchor().id());
+            for (CloudShape m : x.members()) {
+                ids.put(m.regionId(), x.regionId());
+            }
+        }
+        return f;
+    }
+
+    /** A cloud with id ({@code msb}, {@code msb}): lower {@code msb}, lower id. */
+    private static SimCloud stratusWithId(long msb, double x) {
+        SimCloud c = layer(CloudType.STRATUS, x, 0, 7 + msb, 0.1);
+        return new SimCloud(new UUID(msb, msb), c.type, c.x, c.z, c.vx, c.vz, c.refTick, c.birth, c.end, c.baseY,
+                c.thickness, c.coverage, 0, 0, c.domes, 0, false);
+    }
+
+    @Test
+    void aSheetKeepsItsIdAndAnchorWhenALowerIdCloudJoins() {
+        Map<UUID, UUID> ids = new java.util.HashMap<>(), anchors = new java.util.HashMap<>();
+        List<SimCloud> clouds = new ArrayList<>(List.of(stratusWithId(50, 0), stratusWithId(60, 1100),
+                stratusWithId(70, 2200)));
+        CloudFormation before = regroup(clouds, ids, anchors).getFirst();
+        clouds.add(stratusWithId(1, -1100));
+        List<CloudFormation> after = regroup(clouds, ids, anchors);
+        assertEquals(1, after.size(), "one sheet");
+        assertEquals(before.regionId(), after.getFirst().regionId(), "the same formation");
+        assertEquals(before.anchor().id(), after.getFirst().anchor().id(), "laid out around the same dome");
+        // Without memory it would be renamed after the newcomer.
+        assertEquals(new UUID(1, 1), CloudTracker.group(regions(clouds, 0), 0).getFirst().regionId());
+    }
+
+    @Test
+    void aSheetKeepsItsIdWhenTheCloudItIsNamedAfterDissolves() {
+        Map<UUID, UUID> ids = new java.util.HashMap<>(), anchors = new java.util.HashMap<>();
+        List<SimCloud> clouds = new ArrayList<>(List.of(stratusWithId(10, 0), stratusWithId(20, 1100),
+                stratusWithId(30, 2200)));
+        CloudFormation before = regroup(clouds, ids, anchors).getFirst();
+        assertEquals(new UUID(10, 10), before.regionId());
+        clouds.removeFirst();
+        List<CloudFormation> after = regroup(clouds, ids, anchors);
+        assertEquals(1, after.size());
+        assertEquals(before.regionId(), after.getFirst().regionId(), "keeps its name");
+    }
+
+    @Test
+    void aSplitSheetsBiggerPartKeepsTheIdAndIdsStayUnique() {
+        Map<UUID, UUID> ids = new java.util.HashMap<>(), anchors = new java.util.HashMap<>();
+        List<SimCloud> clouds = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            clouds.add(stratusWithId(10 + i, i * 1100));
+        }
+        CloudFormation before = regroup(clouds, ids, anchors).getFirst();
+        assertEquals(new UUID(10, 10), before.regionId());
+        // The second and third go: the first (the sheet's namesake) is cut off from the other two.
+        clouds.remove(2);
+        clouds.remove(1);
+        List<CloudFormation> after = regroup(clouds, ids, anchors);
+        assertEquals(2, after.size(), "two sheets");
+        CloudFormation big = after.stream().filter(f -> f.members().size() > 1 && f.members().stream()
+                .anyMatch(m -> m.regionId().equals(new UUID(14, 14)))).findFirst().orElseThrow();
+        assertEquals(before.regionId(), big.regionId(), "the bigger part keeps the id");
+        assertTrue(after.stream().map(CloudFormation::regionId).distinct().count() == after.size(), "ids unique");
+    }
 }

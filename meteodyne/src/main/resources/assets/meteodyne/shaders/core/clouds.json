@@ -14,6 +14,8 @@
     { "name": "CloudFogEnd", "type": "float", "count": 1, "values": [ 3072.0 ] },
     { "name": "CloudFogSphere", "type": "float", "count": 1, "values": [ 0.0 ] },
     { "name": "DepthBias", "type": "float", "count": 1, "values": [ 0.0 ] },
+    { "name": "NoiseOrigin", "type": "float", "count": 2, "values": [ 0.0, 0.0 ] },
+    { "name": "DissolveRange", "type": "float", "count": 2, "values": [ -1.0, 2.0 ] },
     { "name": "Flash", "type": "float", "count": 1, "values": [ 0.0 ] },
     { "name": "FlashA", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.0 ] },
     { "name": "FlashB", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.0 ] },

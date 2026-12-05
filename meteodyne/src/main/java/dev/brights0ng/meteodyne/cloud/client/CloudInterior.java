@@ -31,8 +31,8 @@ public final class CloudInterior {
     public static Inside at(double x, double y, double z, double time) {
         Inside best = null;
         for (CloudMeshes.Formation fe : CloudMeshes.live()) {
-            double ax = CloudTracker.drawnX(fe.liveFrame, time);
-            double az = CloudTracker.drawnZ(fe.liveFrame, time);
+            double ax = CloudMeshes.liveX(fe, time);
+            double az = CloudMeshes.liveZ(fe, time);
             if (!Double.isFinite(ax) || !Double.isFinite(az)) {
                 continue;
             }

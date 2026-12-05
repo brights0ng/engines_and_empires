@@ -109,4 +109,13 @@ class RebuildScheduleTest {
             assertEquals(c[2], RebuildSchedule.keyZ(k));
         }
     }
+
+    /** Cross-fades take half the time between generations, within 0.5-4 s; a first appearance 4 s (2026-12-05). */
+    @Test
+    void crossFadesTakeHalfTheGapBetweenGenerations() {
+        assertEquals(20, RebuildSchedule.fadeTicks(40), 1e-9);
+        assertEquals(RebuildSchedule.FADE_MIN_TICKS, RebuildSchedule.fadeTicks(4), 1e-9);
+        assertEquals(RebuildSchedule.FADE_MAX_TICKS, RebuildSchedule.fadeTicks(600), 1e-9);
+        assertEquals(RebuildSchedule.FADE_MAX_TICKS, RebuildSchedule.fadeTicks(-1), 1e-9);
+    }
 }

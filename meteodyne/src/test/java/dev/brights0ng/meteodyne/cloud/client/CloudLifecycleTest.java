@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.brights0ng.meteodyne.cloud.CloudScale;
 import dev.brights0ng.meteodyne.cloud.CloudType;
+import dev.brights0ng.meteodyne.cloud.sim.SimCloud;
 
 /** Birth and death as the renderer draws them (CloudField's erosion and a storm's lingering anvil). */
 class CloudLifecycleTest {
@@ -59,7 +60,11 @@ class CloudLifecycleTest {
     }
 
     private static Sample sample(CloudField field, double step, double time) {
-        double[] b = field.bounds();
+        return sample(field, field.bounds(), step, time);
+    }
+
+    /** As {@link #sample(CloudField, double, double)}, over the box {@code b} (anchor-local). */
+    private static Sample sample(CloudField field, double[] b, double step, double time) {
         int nx = (int) Math.ceil((b[1] - b[0]) / step) + 1;
         int ny = (int) Math.ceil((b[3] - b[2]) / step) + 1;
         int nz = (int) Math.ceil((b[5] - b[4]) / step) + 1;
@@ -248,5 +253,127 @@ class CloudLifecycleTest {
         System.out.printf("orphan anvil: %d points early in the linger, %d late%n", early.inside, late.inside);
         assertTrue(early.inside > 0);
         assertTrue(late.inside < 0.75 * early.inside, "thinner late in the linger");
+    }
+
+    // ---- layer sheets (2026-12-05: clouds popped in and out of merged decks) ------------------------------------
+
+    /** A layer cloud in the slot at (x, 0), {@code decay} through its death at time 0 (mature before it). */
+    private static SimCloud layerAt(CloudType t, double x, long seed, double decay) {
+        SimCloud c = LayerSheetTest.layer(t, x, 0, seed, 0.1);
+        c.birth = -1_000_000;
+        c.end = Math.round(c.span().death() * (1 - decay));
+        return c;
+    }
+
+    private static CloudFormation sheet(List<SimCloud> clouds) {
+        List<CloudFormation> f = CloudTracker.group(LayerSheetTest.regions(clouds, 0), 0);
+        assertEquals(1, f.size(), "one sheet");
+        return f.getFirst();
+    }
+
+    /** Points inside the sheet over the world box {@code w} (min x, max x, min y, max y, min z, max z). */
+    private static int insideWorld(List<SimCloud> clouds, double[] w, double step) {
+        int inside = 0;
+        // (Sheets that don't touch are separate formations: every one is counted.)
+        for (CloudFormation sheet : CloudTracker.group(LayerSheetTest.regions(clouds, 0), 0)) {
+            CloudField field = CloudField.of(sheet);
+            if (field == null) {
+                continue;
+            }
+            double ax = sheet.anchor().xAt(0), az = sheet.anchor().zAt(0);
+            inside += sample(field, new double[]{w[0] - ax, w[1] - ax, w[2], w[3], w[4] - az, w[5] - az}, step, 0)
+                    .inside;
+        }
+        return inside;
+    }
+
+    private static double[] worldBox(List<SimCloud> clouds) {
+        CloudFormation sheet = sheet(clouds);
+        double[] b = CloudField.of(sheet).bounds();
+        double ax = sheet.anchor().xAt(0), az = sheet.anchor().zAt(0);
+        return new double[]{b[0] + ax, b[1] + ax, b[2], b[3], b[4] + az, b[5] + az};
+    }
+
+    private static double layerStep(CloudType t) {
+        return Math.max(8, CloudScale.thickness(t, t.baseMin, 0.5) / 10);
+    }
+
+    /**
+     * How much of a two-slot sheet is left through its death, per layer type (printed, for tuning). Each thins evenly
+     * over its whole fade (2026-12-05; with decay^3.4 most of the loss came in a short stretch near the end, which the
+     * rebuilds showed as a few big steps), about half gone half way, and is gone by its end.
+     */
+    @Test
+    void layerSweep() {
+        for (CloudType t : new CloudType[]{CloudType.STRATUS, CloudType.STRATOCUMULUS, CloudType.NIMBOSTRATUS,
+                CloudType.ALTOSTRATUS}) {
+            double step = layerStep(t);
+            List<SimCloud> mature = List.of(layerAt(t, 0, 41, 0), layerAt(t, 1536, 42, 0));
+            double[] w = worldBox(mature);
+            double whole = insideWorld(mature, w, step);
+            StringBuilder sb = new StringBuilder("sweep " + t.id + " death:");
+            double[] ds = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95};
+            double[] left = new double[ds.length];
+            for (int i = 0; i < ds.length; i++) {
+                left[i] = insideWorld(List.of(layerAt(t, 0, 41, ds[i]), layerAt(t, 1536, 42, ds[i])), w, step) / whole;
+                sb.append(String.format(" d%.2f=%.2f", ds[i], left[i]));
+            }
+            System.out.println(sb);
+            for (int i = 1; i < ds.length; i++) {
+                assertTrue(left[i] <= left[i - 1], t.id + " thins steadily");
+            }
+            assertTrue(left[2] > 0.55, t.id + ": most is left 30% through: " + left[2]);
+            assertTrue(left[4] > 0.3 && left[4] < 0.6, t.id + ": about half 50% through: " + left[4]);
+            assertTrue(left[7] > 0.05, t.id + ": something is left 80% through: " + left[7]);
+            assertTrue(left[9] < 0.02, t.id + ": gone by the end: " + left[9]);
+        }
+    }
+
+    /**
+     * A layer cloud dying inside a mature sheet thins away on its own (Bright, 2026-12-05). Its life used to be
+     * averaged over the sheet: it hardly eroded, then dropped out whole near the end of its fade.
+     */
+    @Test
+    void aDyingCloudInASheetThinsOnItsOwn() {
+        CloudType t = CloudType.STRATUS;
+        double step = layerStep(t);
+        List<SimCloud> mature = List.of(layerAt(t, -1536, 51, 0), layerAt(t, 0, 52, 0), layerAt(t, 1536, 53, 0));
+        double[] w = worldBox(mature);
+        double whole = insideWorld(mature, w, step);
+        double without = insideWorld(List.of(layerAt(t, -1536, 51, 0), layerAt(t, 1536, 53, 0)), w, step);
+        StringBuilder sb = new StringBuilder("stratus sheet, middle cloud dying, its share left:");
+        double[] share = new double[3];
+        double[] ds = {0.3, 0.6, 0.9};
+        for (int i = 0; i < ds.length; i++) {
+            double n = insideWorld(List.of(layerAt(t, -1536, 51, 0), layerAt(t, 0, 52, ds[i]), layerAt(t, 1536, 53, 0)),
+                    w, step);
+            share[i] = (n - without) / (whole - without);
+            sb.append(String.format(" d%.1f=%.2f", ds[i], share[i]));
+        }
+        System.out.println(sb);
+        assertTrue(share[0] > share[1] && share[1] > share[2], "it thins steadily");
+        assertTrue(share[1] < 0.75, "well into its fade, much of it is gone: " + share[1]);
+        assertTrue(share[2] < 0.25, "near the end, little is left: " + share[2]);
+    }
+
+    /** A dying cloud doesn't thin the mature clouds of its sheet. */
+    @Test
+    void aDyingCloudLeavesItsNeighboursAlone() {
+        CloudType t = CloudType.STRATUS;
+        CloudFormation mature = sheet(List.of(layerAt(t, 0, 61, 0), layerAt(t, 1536, 62, 0)));
+        CloudFormation mixed = sheet(List.of(layerAt(t, 0, 61, 0), layerAt(t, 1536, 62, 0.8)));
+        CloudField a = CloudField.of(mature);
+        CloudField b = CloudField.of(mixed);
+        // The first cloud's centre column, in each sheet's own frame.
+        CloudShape first = mature.members().stream().filter(m -> m.regionId().equals(new UUID(61, 61 * 31)))
+                .findFirst().orElseThrow();
+        CloudField.Column ca = a.newColumn(), cb = b.newColumn();
+        double xa = first.xAt(0) - mature.anchor().xAt(0), za = first.zAt(0) - mature.anchor().zAt(0);
+        double xb = first.xAt(0) - mixed.anchor().xAt(0), zb = first.zAt(0) - mixed.anchor().zAt(0);
+        a.column(xa, za, 0, ca);
+        b.column(xb, zb, 0, cb);
+        for (double y = a.baseY; y <= a.topY; y += 4) {
+            assertEquals(a.envelope(ca, y), b.envelope(cb, y), 1e-9, "same envelope at y " + y);
+        }
     }
 }

@@ -10,7 +10,8 @@ import java.util.UUID;
  *
  * @param regionId the formation's id
  * @param members  its domes, sorted by id
- * @param anchor   the member the grid is laid out from (the lowest id, so it stays the same between updates)
+ * @param anchor   the member the grid is laid out from (kept between updates while it is a member, else the lowest
+ *                 id: CloudTracker)
  * @param time     the game time the members' offsets from the anchor are taken at: a merged layer sheet holds the
  *                 domes of several simulation clouds, each moving at its own velocity (2026-10-07)
  */
@@ -24,8 +25,34 @@ public record CloudFormation(UUID regionId, List<CloudShape> members, CloudShape
 
     /** Domes from any clouds, with their offsets taken at game time {@code time}. */
     public static CloudFormation of(UUID regionId, List<CloudShape> clusters, double time) {
+        return of(regionId, clusters, time, null);
+    }
+
+    /**
+     * As {@link #of(UUID, List)}, anchored on dome {@code anchorId} if it is a member (2026-12-05: a formation keeps its
+     * anchor while its membership changes, so its meshes needn't be laid out afresh); else on the lowest id.
+     */
+    public static CloudFormation of(UUID regionId, List<CloudShape> clusters, UUID anchorId) {
         List<CloudShape> sorted = clusters.stream().sorted(Comparator.comparing(CloudShape::id)).toList();
-        return new CloudFormation(regionId, sorted, sorted.getFirst(), time);
+        CloudShape anchor = pick(sorted, anchorId);
+        return new CloudFormation(regionId, sorted, anchor, anchor.simulationTick());
+    }
+
+    /** As {@link #of(UUID, List, double)}, anchored on dome {@code anchorId} if it is a member. */
+    public static CloudFormation of(UUID regionId, List<CloudShape> clusters, double time, UUID anchorId) {
+        List<CloudShape> sorted = clusters.stream().sorted(Comparator.comparing(CloudShape::id)).toList();
+        return new CloudFormation(regionId, sorted, pick(sorted, anchorId), time);
+    }
+
+    private static CloudShape pick(List<CloudShape> sorted, UUID anchorId) {
+        if (anchorId != null) {
+            for (CloudShape m : sorted) {
+                if (m.id().equals(anchorId)) {
+                    return m;
+                }
+            }
+        }
+        return sorted.getFirst();
     }
 
     /** Roughly how far the formation reaches from its anchor's centre, horizontally (blocks), anvil included. */

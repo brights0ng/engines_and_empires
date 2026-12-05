@@ -89,6 +89,27 @@ final class CloudField {
     static final double DEATH_POWER = 3.4;
     /** Extra erosion over the last 15% of a death, so the last wisps are gone by its end instead of popping. */
     static final double DEATH_FINISH = 0.7;
+    /**
+     * Layer clouds' death erosion: {@code LAYER_DEATH_EROSION x decay^LAYER_DEATH_POWER} (plus {@link #DEATH_FINISH}).
+     * A sheet is thin (its density peaks near 0.2), so {@link #DEATH_EROSION}'s {@code decay^3.4} took nearly all of it
+     * in a short stretch near the end of the fade, and the rebuilds showed that as two or three big steps (Bright,
+     * 2026-12-05: a thinning stratus deck popped out of the sky). This spreads the thinning over the whole fade.
+     */
+    static final double LAYER_DEATH_EROSION = 0.26;
+    static final double LAYER_DEATH_POWER = 1.3;
+
+    /**
+     * {@link #LAYER_DEATH_EROSION} per layer kind: stratocumulus puffs and altostratus waves are thinner than a
+     * stratus or nimbostratus sheet, so they take less to erode (measured: CloudLifecycleTest.layerSweep, all four
+     * about half gone half way through the fade).
+     */
+    static double layerDeathScale(int kind) {
+        return switch (kind) {
+            case LAYER_STRATOCUMULUS -> 0.7;
+            case LAYER_ALTOSTRATUS -> 0.5;
+            default -> 1;
+        };
+    }
     /** Heap clouds: the even erosion at the end of a death (they mostly die by their bubbles, see Cumulus). */
     static final double HEAP_DEATH_EROSION = 0.03;
     /**
@@ -208,6 +229,22 @@ final class CloudField {
         double dying;
         /** Heap clouds: how far through its birth this member is (0-1); its bubbles form in turn. */
         double growth = 1;
+        /**
+         * Layer clouds: this member's own birth and death erosion at its base, and how much more at its top
+         * ({@link CloudField#erosionOf}). A merged sheet holds clouds at every stage of their lives: averaged over the
+         * sheet, a dying cloud hardly eroded and then dropped out whole, and a new one joined nearly formed (Bright,
+         * 2026-12-05: clouds popped in and out).
+         */
+        double erosionBase;
+        double erosionTop;
+
+        /** Layer clouds: this member's own erosion at warped height {@code yw}. */
+        double erosionAt(double yw) {
+            if (erosionBase <= 0 && erosionTop <= 0) {
+                return 0;
+            }
+            return erosionBase + erosionTop * clamp01((yw - yb) / Math.max(1, h));
+        }
 
         double top() {
             return yb + h;
@@ -316,18 +353,40 @@ final class CloudField {
         }
         this.layered = anyLayer;
         this.noiseReach = billowAmp * (0.8 + 0.5 * maxEdge) + 0.01;
-        double finish = clamp01((dying - 0.85) / 0.15);
-        // Heap clouds die by their bubbles evaporating in turn (Cumulus): only a light, even erosion on top, which
-        // with the stronger churn frays their edges. Other clouds erode away.
-        double death = heap ? HEAP_DEATH_EROSION * dying
-                : DEATH_EROSION * Math.pow(dying, DEATH_POWER) + DEATH_FINISH * finish * finish;
-        // Heap clouds form by their bubbles (Cumulus): only a light erosion on top while they do.
-        double birth = heap ? HEAP_DEATH_EROSION * unformed : BIRTH_EROSION * unformed * unformed;
-        // Death: 0.75 at the base to 1.35 at the top; birth: 0.4 at the base to 1.6 at the top.
-        this.erosionBase = 0.75 * death + 0.4 * birth;
-        this.erosionTop = 0.6 * death + 1.2 * birth;
+        if (anyLayer) {
+            // Each layer member erodes by its own life (Member.erosionAt), not the sheet's average.
+            this.erosionBase = 0;
+            this.erosionTop = 0;
+        } else {
+            double[] e = erosionOf(heap, false, growth, decay);
+            this.erosionBase = e[0];
+            this.erosionTop = e[1];
+        }
         double ad = clamp01(anvilDecay);
         this.anvilErosion = anvilErosionScale * ad * ad * ad;
+    }
+
+    /**
+     * Birth and death erosion for a cloud {@code growth} formed and {@code decay} through its death: {base, extra at
+     * the top}. Death: 0.75 at the base to 1.35 at the top; birth: 0.4 at the base to 1.6 at the top.
+     */
+    static double[] erosionOf(boolean heap, boolean layer, double growth, double decay) {
+        return erosionOf(heap, layer, growth, decay, 1);
+    }
+
+    /** As {@link #erosionOf(boolean, boolean, double, double)}, a layer's death erosion times {@code layerScale}. */
+    static double[] erosionOf(boolean heap, boolean layer, double growth, double decay, double layerScale) {
+        double unformed = 1 - clamp01(growth);
+        double dying = clamp01(decay);
+        double finish = clamp01((dying - 0.85) / 0.15);
+        // Heap clouds die by their bubbles evaporating in turn (Cumulus): only a light, even erosion on top, which
+        // with the stronger churn frays their edges. Other clouds erode away (layer sheets evenly over their fade).
+        double death = heap ? HEAP_DEATH_EROSION * dying
+                : (layer ? layerScale * LAYER_DEATH_EROSION * Math.pow(dying, LAYER_DEATH_POWER)
+                : DEATH_EROSION * Math.pow(dying, DEATH_POWER)) + DEATH_FINISH * finish * finish;
+        // Heap clouds form by their bubbles (Cumulus): only a light erosion on top while they do.
+        double birth = heap ? HEAP_DEATH_EROSION * unformed : BIRTH_EROSION * unformed * unformed;
+        return new double[]{0.75 * death + 0.4 * birth, 0.6 * death + 1.2 * birth};
     }
 
     /**
@@ -509,6 +568,9 @@ final class CloudField {
                         ? LAYER_STRATOCUMULUS : type == CloudType.NIMBOSTRATUS ? LAYER_NIMBOSTRATUS
                         : type == CloudType.ALTOSTRATUS ? LAYER_ALTOSTRATUS : LAYER_OTHER;
                 m.layerSeed = c.seed();
+                double[] e = erosionOf(false, true, c.growth(), c.decay(), layerDeathScale(m.layerKind));
+                m.erosionBase = e[0];
+                m.erosionTop = e[1];
             }
             if (heapType) {
                 m.heap = true;
@@ -880,7 +942,7 @@ final class CloudField {
                     default -> 0;
                 };
                 slope = Math.max(slope, LAYER_SHARPNESS * 0.15 / Math.max(m.h, 8) + 1.0 / (LAYER_EDGE * m.r)
-                        + relief / Math.max(m.h, 8));
+                        + relief / Math.max(m.h, 8) + m.erosionTop / Math.max(m.h, 1));
             }
         }
         return slope + erosionTop / Math.max(1, topY - baseY);
@@ -973,10 +1035,11 @@ final class CloudField {
             Member m = memberArray[k];
             // A layer member is never above its rim term (layerMember): if that is a whole blend width below what is
             // already here, the smooth maximum would return it unchanged, so its relief needn't be worked out.
-            if (m.layer && !debugReference && (m.r - c.e[k]) / rf - (1 - m.coverage) * 0.3 <= d - 0.15) {
+            if (m.layer && !debugReference
+                    && (m.r - c.e[k]) / rf - (1 - m.coverage) * 0.3 - m.erosionBase <= d - 0.15) {
                 continue;
             }
-            d = smoothMax(d, member(m, c, k, yw), 0.15);
+            d = smoothMax(d, m.layer ? member(m, c, k, yw) - m.erosionAt(yw) : member(m, c, k, yw), 0.15);
         }
         return d;
     }

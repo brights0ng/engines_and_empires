@@ -101,6 +101,23 @@ final class RebuildSchedule {
         return Math.max(0, ageSeconds) / targetSeconds / Math.max(remainingCostSeconds, MIN_COST_SECONDS);
     }
 
+    /** The shortest and longest cross-fade between two generations, and a first appearance's or removal's, ticks. */
+    static final double FADE_MIN_TICKS = 10;
+    static final double FADE_MAX_TICKS = 80;
+
+    /**
+     * How long a new generation cross-fades from the one it replaces (ticks; CloudMeshes, Dissolves): half the time
+     * between their starts ({@code gapTicks}), so a cloud is never mid-fade for long, within
+     * [{@link #FADE_MIN_TICKS}, {@link #FADE_MAX_TICKS}]; {@link #FADE_MAX_TICKS} with nothing to fade from
+     * ({@code gapTicks} negative).
+     */
+    static double fadeTicks(long gapTicks) {
+        if (gapTicks < 0) {
+            return FADE_MAX_TICKS;
+        }
+        return Math.max(FADE_MIN_TICKS, Math.min(FADE_MAX_TICKS, 0.5 * gapTicks));
+    }
+
     /** Distance (blocks) from (x, y, z) to box {min x, max x, min y, max y, min z, max z}; 0 inside. */
     static double boxDistance(double[] b, double x, double y, double z) {
         double dx = x < b[0] ? b[0] - x : x > b[1] ? x - b[1] : 0;
