@@ -69,6 +69,29 @@ public final class FogTuning {
     /** How far a ray toward the sky counts through the fog, blocks (as far as the clouds are drawn, by default). */
     public static volatile double skyPathLength = 0;
 
+    // ---- ground fog's voxel tiers (2026-12-04, Bright; GroundFogVolume, plan claude/ground-fog-shells-plan.md)
+    /** How ground fog's tiers are drawn: modes to compare in game. */
+    public enum GroundMode {
+        /** Fog by the path length through each tier, summed from the tiers' faces (physical; the default). */
+        PATH,
+        /** Bright's idea: the highest tier a ray reaches before the terrain sets how strong the fog is. */
+        MAX_TIER,
+        /** The tiers' faces drawn straight onto the scene, see-through. */
+        SHELLS
+    }
+
+    public static volatile GroundMode groundMode = GroundMode.PATH;
+    /** How many nested tiers (1-4). */
+    public static volatile int groundTiers = 3;
+    /** Voxel size, blocks (2, 4 or 8). */
+    public static volatile int groundVoxel = 4;
+    /** The most each tier's top is moved by its noise, blocks. */
+    public static volatile double groundNoise = 4;
+    /** Multiplier on ground fog's thickness. */
+    public static volatile double groundStrength = 1;
+    /** How far around the camera ground fog is built, blocks (no further than the render distance). */
+    public static volatile int groundRadius = 192;
+
     /** A hex colour ({@code RRGGBB}, with or without {@code #}) as red, green, blue 0-1, or {@code fallback}. */
     public static double[] parseColour(String hex, double[] fallback) {
         if (hex == null) {

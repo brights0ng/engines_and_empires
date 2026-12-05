@@ -88,6 +88,16 @@ public final class CloudRenderer {
         } catch (IOException e) {
             Meteodyne.LOGGER.error("Fog: couldn't load the sky fog shader", e);
         }
+        try {
+            event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                    Meteodyne.id("ground_fog_shell"),
+                    DefaultVertexFormat.POSITION_COLOR), dev.brights0ng.meteodyne.fog.client.GroundFogShells::setShellShader);
+            event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                    Meteodyne.id("ground_fog_composite"),
+                    DefaultVertexFormat.POSITION), dev.brights0ng.meteodyne.fog.client.GroundFogShells::setCompositeShader);
+        } catch (IOException e) {
+            Meteodyne.LOGGER.error("Fog: couldn't load the ground fog shaders", e);
+        }
     }
 
     public static void onRenderStage(RenderLevelStageEvent event) {
@@ -111,8 +121,11 @@ public final class CloudRenderer {
             if (active(level) && shaders) {
                 drawAll(level, event, camera, time, partial);
             }
-            // Ground fog has no rendering for now (Bright, 2026-12-04): its sprites and depth pass are gone, and a
-            // voxel shell renderer is being designed to replace them.
+            if (!shaders) {
+                // Ground fog's voxel tiers (2026-12-04), over water and glass too.
+                dev.brights0ng.meteodyne.fog.client.GroundFogShells.render(level, event.getCamera(),
+                        event.getModelViewMatrix(), event.getProjectionMatrix());
+            }
             CloudOutlines.render(camera, time);
         }
     }

@@ -30,6 +30,12 @@ public final class CloudClient {
         NeoForge.EVENT_BUS.addListener(CloudRenderer::onRenderStage);
         NeoForge.EVENT_BUS.addListener(CloudClient::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(CloudClient::onRegisterCommands);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkEvent.Load e) -> {
+            if (e.getLevel().isClientSide()) {
+                dev.brights0ng.meteodyne.fog.client.GroundFogShells.chunkLoaded(e.getChunk().getPos().x,
+                        e.getChunk().getPos().z);
+            }
+        });
         dev.brights0ng.meteodyne.fog.client.FogEffects.init();
     }
 
@@ -49,6 +55,10 @@ public final class CloudClient {
                 TRACKED, level.dimension().location().toString());
         dev.brights0ng.meteodyne.rain.client.ClientSky.tick(level);
         dev.brights0ng.meteodyne.rain.client.LocalRainRenderer.tick(level);
+        if (!dev.brights0ng.meteodyne.compat.iris.IrisCompat.packInUse()) {
+            dev.brights0ng.meteodyne.fog.client.GroundFogShells.tick(level,
+                    mc.gameRenderer.getMainCamera().getPosition());
+        }
         if (!CloudRenderer.active(level)) {
             CloudMeshes.clear();
             CloudVeilRenderer.clear();
@@ -62,6 +72,7 @@ public final class CloudClient {
     private static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             CloudMeshes.clear();
+            dev.brights0ng.meteodyne.fog.client.GroundFogShells.clear();
             CloudVeilRenderer.clear();
             dev.brights0ng.meteodyne.cloud.sim.CloudSyncClient.clear();
             dev.brights0ng.meteodyne.rain.LocalWeather.clearClient();
@@ -143,6 +154,11 @@ public final class CloudClient {
                 }))
                 .then(Commands.literal("dump").executes(ctx -> {
                     String msg = dump();
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                    return 1;
+                }))
+                .then(Commands.literal("groundfog").executes(ctx -> {
+                    String msg = dev.brights0ng.meteodyne.fog.client.GroundFogShells.describe();
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
                 }))

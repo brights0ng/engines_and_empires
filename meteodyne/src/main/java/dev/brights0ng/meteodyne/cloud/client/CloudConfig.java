@@ -220,6 +220,27 @@ public final class CloudConfig {
                     "less. Light rain stays at the rain colour.")
             .defineInRange("storm.darkening", 0.5, 0.0, 0.95);
 
+    public static final ModConfigSpec.EnumValue<dev.brights0ng.meteodyne.fog.FogTuning.GroundMode> FOG_GROUND_MODE =
+            BUILDER.comment("How ground fog is drawn (voxel tiers, 2026-12-04; modes to compare): PATH fogs by how far",
+                            "each line of sight runs through each tier, MAX_TIER by the densest tier it reaches,",
+                            "SHELLS draws the tiers' faces see-through.")
+                    .defineEnum("ground.mode", dev.brights0ng.meteodyne.fog.FogTuning.GroundMode.PATH);
+    public static final ModConfigSpec.IntValue FOG_GROUND_TIERS = BUILDER
+            .comment("How many nested tiers ground fog has, thin to dense.")
+            .defineInRange("ground.tiers", 3, 1, 4);
+    public static final ModConfigSpec.IntValue FOG_GROUND_VOXEL = BUILDER
+            .comment("Ground fog's voxel size, blocks (2, 4 or 8).")
+            .defineInRange("ground.voxelSize", 4, 2, 8);
+    public static final ModConfigSpec.DoubleValue FOG_GROUND_NOISE = BUILDER
+            .comment("The most each tier's top is raised or lowered by noise, blocks.")
+            .defineInRange("ground.noise", 4.0, 0.0, 16.0);
+    public static final ModConfigSpec.DoubleValue FOG_GROUND_STRENGTH = BUILDER
+            .comment("Multiplier on ground fog's thickness.")
+            .defineInRange("ground.strength", 1.0, 0.0, 4.0);
+    public static final ModConfigSpec.IntValue FOG_GROUND_RADIUS = BUILDER
+            .comment("How far around you ground fog is built, blocks (never past the render distance).")
+            .defineInRange("ground.radius", 192, 64, 512);
+
     static {
         BUILDER.pop().comment("Debug views.").push("debug");
     }
@@ -333,6 +354,13 @@ public final class CloudConfig {
         dev.brights0ng.meteodyne.fog.FogTuning.stormHazeVisibility = FOG_STORM_HAZE.get();
         dev.brights0ng.meteodyne.fog.FogTuning.stormGreyVisibility = FOG_STORM_GREY.get();
         dev.brights0ng.meteodyne.fog.FogTuning.stormDarkening = FOG_STORM_DARKENING.get();
+        dev.brights0ng.meteodyne.fog.FogTuning.groundMode = FOG_GROUND_MODE.get();
+        dev.brights0ng.meteodyne.fog.FogTuning.groundTiers = FOG_GROUND_TIERS.get();
+        int v = FOG_GROUND_VOXEL.get();
+        dev.brights0ng.meteodyne.fog.FogTuning.groundVoxel = v <= 2 ? 2 : v <= 5 ? 4 : 8;
+        dev.brights0ng.meteodyne.fog.FogTuning.groundNoise = FOG_GROUND_NOISE.get();
+        dev.brights0ng.meteodyne.fog.FogTuning.groundStrength = FOG_GROUND_STRENGTH.get();
+        dev.brights0ng.meteodyne.fog.FogTuning.groundRadius = FOG_GROUND_RADIUS.get();
     }
 
     private static String snapshot() {
