@@ -751,7 +751,7 @@ public final class LocalRainRenderer {
             com.mojang.blaze3d.platform.NativeImage img = new com.mojang.blaze3d.platform.NativeImage(64, 256, true);
             img.fillRect(0, 0, 64, 256, 0);
             RandomSource r = RandomSource.create(0x5EEDL);
-            int red = 196, green = 207, blue = 222;
+            int red = RainColour.RED, green = RainColour.GREEN, blue = RainColour.BLUE;
             for (int d = 0; d < 80; d++) {
                 int x = r.nextInt(64);
                 int y0 = r.nextInt(256);

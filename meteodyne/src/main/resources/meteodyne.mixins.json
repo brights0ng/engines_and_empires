@@ -37,7 +37,8 @@
     "client.ClientLevelSkyDarkenMixin",
     "client.FogRendererStormMixin",
     "client.LevelRendererSunMixin",
-    "client.SodiumShaderLoaderMixin"
+    "client.SodiumShaderLoaderMixin",
+    "client.ColdSweatWetDripMixin"
   ],
   "injectors": {
     "defaultRequire": 1
