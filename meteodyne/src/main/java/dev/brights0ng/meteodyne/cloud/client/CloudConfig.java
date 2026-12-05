@@ -221,9 +221,8 @@ public final class CloudConfig {
             .defineInRange("storm.darkening", 0.5, 0.0, 0.95);
 
     public static final ModConfigSpec.EnumValue<dev.brights0ng.meteodyne.fog.FogTuning.GroundMode> FOG_GROUND_MODE =
-            BUILDER.comment("How ground fog is drawn (voxel tiers, 2026-12-04; modes to compare): PATH fogs by how far",
-                            "each line of sight runs through each tier, MAX_TIER by the densest tier it reaches,",
-                            "SHELLS draws the tiers' faces see-through.")
+            BUILDER.comment("How ground fog is drawn (voxel tiers, 2026-12-04): PATH fogs by how far each line of sight",
+                            "runs through each tier; MAX_TIER by the densest tier it reaches, a flat veil inside the fog.")
                     .defineEnum("ground.mode", dev.brights0ng.meteodyne.fog.FogTuning.GroundMode.PATH);
     public static final ModConfigSpec.IntValue FOG_GROUND_TIERS = BUILDER
             .comment("How many nested tiers ground fog has, thin to dense.")

@@ -46,9 +46,8 @@ import net.minecraft.world.phys.Vec3;
  *       (entering faces) its extinction step times its distance, cut at the scene's depth: per pixel the optical depth
  *       through the fog, which a full-screen pass turns into {@code 1 - exp(-depth)} of the fog's colour. Inside the
  *       fog the entering face is behind the eye, so the path starts at the eye: inside and outside agree.</li>
- *   <li><b>MAX_TIER</b>: the same image's alpha keeps the densest tier a ray meets before the scene (and the one the
+ *   <li><b>MAX_TIER</b> (kept as an alternative, Bright 2026-12-04; plain shells were dropped): the same image's alpha keeps the densest tier a ray meets before the scene (and the one the
  *       eye is in); the fog is that tier's fixed strength.</li>
- *   <li><b>SHELLS</b>: the faces drawn straight onto the scene, see-through, depth-tested.</li>
  * </ul>
  * Drawn after the translucent blocks; off with a shader pack, under water or lava, inside a cloud and outside the
  * Overworld.
@@ -63,8 +62,6 @@ public final class GroundFogShells {
     static final int CHUNKS_PER_TICK = 32;
     /** MAX_TIER: a tier's strength is the fog of this many blocks at its density. */
     static final double MAX_TIER_PATH = 24;
-    /** SHELLS: each face stands for this many blocks of its tier's step. */
-    static final double SHELL_PATH = 8;
     /** A build time long before any game time. */
     private static final long NEVER = Long.MIN_VALUE / 4;
 
@@ -98,6 +95,8 @@ public final class GroundFogShells {
     private static int accumFbo = -1;
     private static int accumTex = -1;
     private static int accumW, accumH;
+    /** The driver refused the float image: ground fog stays off. */
+    private static boolean accumRefused;
 
     public static void setShellShader(ShaderInstance s) {
         shellShader = s;
@@ -276,6 +275,7 @@ public final class GroundFogShells {
         double beta = FogEffects.groundExtinction() * FogTuning.groundStrength;
         Built b = live;
         if (shellShader == null || compositeShader == null || buffer == null || b == null || b.mesh() == null
+                || accumRefused
                 || !(beta > 0) || !FogEffects.exponential() || FogEffects.insideCloud() != null
                 || camera.getFluidInCamera() != FogType.NONE || !Level.OVERWORLD.equals(level.dimension())) {
             return;
@@ -287,14 +287,11 @@ public final class GroundFogShells {
         FogTuning.GroundMode mode = FogTuning.groundMode;
         for (int k = 0; k < tiers && k < 4; k++) {
             step[k] = (float) (beta / tiers);
-            strength[k] = (float) (mode == FogTuning.GroundMode.SHELLS
-                    // Each face stands for SHELL_PATH blocks of its tier's step.
-                    ? 1 - Math.exp(-beta / tiers * SHELL_PATH)
-                    // MAX_TIER: tier k is the fog of MAX_TIER_PATH blocks at its density.
-                    : 1 - Math.exp(-beta * (k + 1) / tiers * MAX_TIER_PATH));
+            // MAX_TIER: tier k is the fog of MAX_TIER_PATH blocks at its density.
+            strength[k] = (float) (1 - Math.exp(-beta * (k + 1) / tiers * MAX_TIER_PATH));
         }
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
-        FogEffects.GroundLight light = FogEffects.groundLight(level, partial);
+        float[] colour = FogEffects.groundColour(level, partial);
         Matrix4f invViewProj = new Matrix4f(projection).mul(modelView).invert();
         RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
 
@@ -303,8 +300,6 @@ public final class GroundFogShells {
         shellShader.safeGetUniform("InvViewProj").set(invViewProj);
         shellShader.safeGetUniform("TierStep").set(step[0], step[1], step[2], step[3]);
         shellShader.safeGetUniform("TierStrength").set(strength[0], strength[1], strength[2], strength[3]);
-        shellShader.safeGetUniform("Mode").set(mode.ordinal());
-        setLight(shellShader, light);
 
         // 1. The scene's depth, to read while the fog's faces are summed.
         if (depthCopy == null) {
@@ -317,21 +312,6 @@ public final class GroundFogShells {
         }
         depthCopy.copyDepthFrom(main);
         shellShader.setSampler("DepthSampler", depthCopy.getDepthTextureId());
-
-        if (mode == FogTuning.GroundMode.SHELLS) {
-            // Straight onto the scene: depth-tested, not written, blended.
-            main.bindWrite(false);
-            RenderSystem.enableDepthTest();
-            RenderSystem.depthMask(false);
-            RenderSystem.disableCull();
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            drawMesh(modelView, projection);
-            RenderSystem.disableBlend();
-            RenderSystem.depthMask(true);
-            RenderSystem.enableCull();
-            return;
-        }
 
         // 2. Sum the faces into the float image: red adds (optical depth), alpha keeps the most (densest tier met).
         if (!bindAccum(main.width, main.height)) {
@@ -359,10 +339,9 @@ public final class GroundFogShells {
             }
         }
         compositeShader.setSampler("AccumSampler", accumTex);
-        compositeShader.safeGetUniform("InvViewProj").set(invViewProj);
         compositeShader.safeGetUniform("Mode").set(mode.ordinal());
         compositeShader.safeGetUniform("EyeStrength").set(eyeStrength);
-        setLight(compositeShader, light);
+        compositeShader.safeGetUniform("GroundColor").set(colour[0], colour[1], colour[2], 1f);
         RenderSystem.defaultBlendFunc();
         RenderSystem.setShader(() -> compositeShader);
         BufferBuilder q = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION);
@@ -382,12 +361,6 @@ public final class GroundFogShells {
         int v = b.voxel();
         return new int[]{(int) Math.floor((cam.x - b.originX()) / v), (int) Math.floor(cam.y / v),
                 (int) Math.floor((cam.z - b.originZ()) / v)};
-    }
-
-    private static void setLight(ShaderInstance s, FogEffects.GroundLight light) {
-        s.safeGetUniform("GroundColor").set(light.base()[0], light.base()[1], light.base()[2], 1f);
-        s.safeGetUniform("SunColor").set(light.warm()[0], light.warm()[1], light.warm()[2], light.glow());
-        s.safeGetUniform("SunDir").set(light.sun()[0], light.sun()[1], light.sun()[2]);
     }
 
     private static void drawMesh(Matrix4f modelView, Matrix4f projection) {
@@ -426,7 +399,7 @@ public final class GroundFogShells {
                 GlStateManager._glDeleteFramebuffers(accumFbo);
                 TextureUtil.releaseTextureId(accumTex);
                 accumFbo = accumTex = -1;
-                FogTuning.groundMode = FogTuning.GroundMode.SHELLS;
+                accumRefused = true;
                 return false;
             }
             accumW = w;

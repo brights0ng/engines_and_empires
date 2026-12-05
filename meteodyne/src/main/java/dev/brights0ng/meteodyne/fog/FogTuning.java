@@ -70,14 +70,12 @@ public final class FogTuning {
     public static volatile double skyPathLength = 0;
 
     // ---- ground fog's voxel tiers (2026-12-04, Bright; GroundFogVolume, plan claude/ground-fog-shells-plan.md)
-    /** How ground fog's tiers are drawn: modes to compare in game. */
+    /** How ground fog's tiers are drawn (Bright 2026-12-04: PATH the default; plain shells dropped). */
     public enum GroundMode {
         /** Fog by the path length through each tier, summed from the tiers' faces (physical; the default). */
         PATH,
         /** Bright's idea: the highest tier a ray reaches before the terrain sets how strong the fog is. */
-        MAX_TIER,
-        /** The tiers' faces drawn straight onto the scene, see-through. */
-        SHELLS
+        MAX_TIER
     }
 
     public static volatile GroundMode groundMode = GroundMode.PATH;

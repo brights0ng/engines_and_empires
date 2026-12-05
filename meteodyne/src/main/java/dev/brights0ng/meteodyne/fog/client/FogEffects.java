@@ -124,57 +124,17 @@ public final class FogEffects {
         return new double[]{groundDensity, groundTop};
     }
 
-    /** Ground fog's own colour: white (Bright, 2026-12-04: whiter, it looked like smoke; not the sky's colour). */
-    static final double[] GROUND_COLOUR = {0.97, 0.975, 0.98};
-    /** What low sunlight through it turns it to, looking toward the sun. */
-    static final double[] GROUND_SUNLIT = {1.0, 0.8, 0.55};
-
     /**
-     * Ground fog's light now: its colour {@code base} away from the sun, {@code warm} straight toward it, the most it
-     * glows that way ({@code glow}, only with the sun low), and the direction to the sun.
+     * Ground fog's colour now (Bright, 2026-12-04: from the clouds' light through the day rather than a fixed white,
+     * and no glow toward the sun): {@code CloudColours.groundFog} at the sun's height, dimmed in rain and thunder as the
+     * clouds are. The same in every direction.
      */
-    public record GroundLight(float[] base, float[] warm, float glow, float[] sun) {
-    }
-
-    /** See {@link GroundLight}: white lit by the day (nearly full from sunrise on), dark grey at night. */
-    public static GroundLight groundLight(ClientLevel level, float partial) {
-        double a = level.getTimeOfDay(partial) * Math.PI * 2;
-        // The sun crosses the sky east (+x) to west about the z axis.
-        double sx = -Math.sin(a), sy = Math.cos(a);
-        double light = 0.12 + 0.88 * smoothstep(sy * 3 + 0.85);
-        double low = 1 - smoothstep((sy - 0.05) / 0.35);
-        double up = smoothstep((sy + 0.12) / 0.15);
-        float[] base = new float[3];
-        float[] warm = new float[3];
-        for (int k = 0; k < 3; k++) {
-            base[k] = (float) clamp(GROUND_COLOUR[k] * light);
-            warm[k] = (float) clamp(GROUND_SUNLIT[k] * Math.max(light, 0.6));
-        }
-        return new GroundLight(base, warm, (float) (0.75 * low * up), new float[]{(float) sx, (float) sy, 0f});
-    }
-
-    /**
-     * Ground fog's colour seen along direction ({@code dx}, {@code dy}, {@code dz}) in light {@code l}: warm only
-     * looking toward a low sun (Bright: only fog between the player and the rising sun is orange; never very blue;
-     * the rest doesn't change as the camera turns).
-     */
-    public static float[] groundColour(GroundLight l, double dx, double dy, double dz) {
-        double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        double glow = 0;
-        if (len > 1e-6) {
-            double toward = Math.max(0, (dx * l.sun()[0] + dy * l.sun()[1] + dz * l.sun()[2]) / len);
-            glow = l.glow() * Math.pow(toward, 5);
-        }
-        float[] out = new float[3];
-        for (int k = 0; k < 3; k++) {
-            out[k] = (float) (l.base()[k] + (l.warm()[k] - l.base()[k]) * glow);
-        }
-        return out;
-    }
-
-    private static double smoothstep(double t) {
-        double c = t < 0 ? 0 : Math.min(1, t);
-        return c * c * (3 - 2 * c);
+    public static float[] groundColour(ClientLevel level, float partial) {
+        double h = dev.brights0ng.meteodyne.cloud.client.CloudColours.sunHeight(level.getTimeOfDay(partial));
+        double[] c = dev.brights0ng.meteodyne.cloud.client.CloudColours.groundFog(h,
+                dev.brights0ng.meteodyne.cloud.client.CloudLight.strengthForHeight(h));
+        double dim = 1 - 0.15 * level.getRainLevel(partial) - 0.1 * level.getThunderLevel(partial);
+        return new float[]{(float) clamp(c[0] * dim), (float) clamp(c[1] * dim), (float) clamp(c[2] * dim)};
     }
 
     /** How far a ray to the sky counts through the fog, blocks: as far as the clouds are drawn. */

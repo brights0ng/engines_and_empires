@@ -1,16 +1,13 @@
 #version 150
 
-// Ground fog over the scene (GroundFogShells): the fog's colour at 1 - exp(-optical depth) for PATH (mode 0), or at
-// the densest tier met (and the eye's own tier) for MAX_TIER (mode 1). The colour is white lit by the day, warm only
-// looking toward a low sun (FogEffects.groundColour).
+// Ground fog over the scene (GroundFogShells): its colour at 1 - exp(-optical depth) for PATH (mode 0), or at the
+// densest tier met (and the eye's own tier) for MAX_TIER (mode 1). The colour is the clouds' light through the day
+// (CloudColours.groundFog), the same in every direction (Bright 2026-12-04: no glow toward the sun).
 
 uniform sampler2D AccumSampler;
-uniform mat4 InvViewProj;
 uniform int Mode;
 uniform float EyeStrength;
 uniform vec4 GroundColor;  // rgb, unused
-uniform vec4 SunColor;     // rgb, the most glow toward the sun (0-1)
-uniform vec3 SunDir;
 
 in vec2 ndc;
 
@@ -22,8 +19,5 @@ void main() {
     if (a <= 0.002) {
         discard;
     }
-    vec4 p = InvViewProj * vec4(ndc, 0.0, 1.0);
-    vec3 dir = normalize(p.xyz / p.w);
-    float glow = SunColor.a * pow(max(0.0, dot(dir, SunDir)), 5.0);
-    fragColor = vec4(mix(GroundColor.rgb, SunColor.rgb, glow), a);
+    fragColor = vec4(GroundColor.rgb, a);
 }

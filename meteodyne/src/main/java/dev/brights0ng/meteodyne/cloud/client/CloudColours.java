@@ -69,6 +69,23 @@ public final class CloudColours {
         return lerp(SKY_H, SKY_C, h);
     }
 
+    /** Ground fog's share of the sky's light and of the sun's (or moon's) direct light. */
+    public static final double FOG_SKY = 0.7;
+    public static final double FOG_SUN = 0.3;
+
+    /**
+     * Ground fog's colour with the sun at height {@code h} and the direct light at {@code strength} (as
+     * {@link CloudLight#strengthForHeight}): mostly the sky's light with some of the sun's, like a cloud's sides on
+     * average (Bright, 2026-12-04: fog coloured by the clouds' light through the day). Near white by day, rosy-gold at
+     * sunrise and sunset, dark blue at night. Not clamped.
+     */
+    public static double[] groundFog(double h, double strength) {
+        double[] sky = sky(h);
+        double[] sun = sun(h);
+        double s = FOG_SUN * Math.max(0, strength);
+        return new double[]{FOG_SKY * sky[0] + s * sun[0], FOG_SKY * sky[1] + s * sun[1], FOG_SKY * sky[2] + s * sun[2]};
+    }
+
     /** The sun's height at vanilla's time of day {@code timeOfDay} (0 = noon). */
     public static double sunHeight(double timeOfDay) {
         return Math.cos(timeOfDay * Math.PI * 2);
