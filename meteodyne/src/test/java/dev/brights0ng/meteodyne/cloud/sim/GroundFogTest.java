@@ -23,8 +23,23 @@ public class GroundFogTest {
         assertTrue(flat.any(), "flat ground fogs: " + flat);
         assertTrue(valley.density() > flat.density(), "a hollow fogs thicker: " + valley + " vs " + flat);
         assertTrue(valley.depth() > flat.depth(), "and deeper");
-        assertTrue(valley.depth() <= GroundFog.MAX_DEPTH && flat.depth() >= GroundFog.MIN_DEPTH);
+        assertTrue(valley.depth() <= GroundFog.MAX_DEPTH && flat.depth() >= 0.3 * GroundFog.MIN_DEPTH);
+        assertTrue(valley.depth() <= GroundFog.depthFor(valley.density()), "the synced depth is the hollow's");
         assertTrue(valley.visibility() < 60, "thick valley fog: " + valley.visibility());
+    }
+
+    @Test
+    void depthsFollowTheConfig() {
+        try {
+            GroundFog.setDepths(10, 5);
+            assertEquals(10, GroundFog.depthFor(1), 1e-9, "max is kept at least min");
+            GroundFog.setDepths(8, 64);
+            assertEquals(64, GroundFog.depthFor(1), 1e-9);
+            assertEquals(8 + 56 * 0.5, GroundFog.depthFor(0.5), 1e-9);
+            assertEquals(0, GroundFog.depthFor(0), 1e-9);
+        } finally {
+            GroundFog.setDepths(GroundFog.MIN_DEPTH, GroundFog.MAX_DEPTH);
+        }
     }
 
     @Test

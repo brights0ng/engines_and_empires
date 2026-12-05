@@ -27,9 +27,12 @@ import dev.brights0ng.meteodyne.sim.SimMath;
  */
 public final class GroundFog {
 
-    /** Fog depth over the low ground, blocks (Bright 2026-12-04: 6-40). */
-    public static final double MIN_DEPTH = 6;
-    public static final double MAX_DEPTH = 40;
+    /**
+     * Default fog depth over a hollow's floor, blocks, thinnest to thickest fog (Bright 2026-12-05: 4-16; was 6-40,
+     * too tall for Minecraft's terrain). Server config can raise them for taller terrain mods.
+     */
+    public static final double MIN_DEPTH = 4;
+    public static final double MAX_DEPTH = 16;
     /** Visibility inside thin and thick fog, blocks (the clients' extinction goes between them). */
     public static final double THIN_VISIBILITY = 700;
     /** Bright 2026-12-04: 15 was too thick at the camera. */
@@ -47,6 +50,8 @@ public final class GroundFog {
     public static final double DEFAULT_FREQUENCY = 2.0;
 
     private static volatile double frequency = DEFAULT_FREQUENCY;
+    private static volatile double minDepth = MIN_DEPTH;
+    private static volatile double maxDepth = MAX_DEPTH;
 
     /** No fog. */
     public static final Fog NONE = new Fog(0, 0);
@@ -76,6 +81,38 @@ public final class GroundFog {
 
     public static double frequency() {
         return frequency;
+    }
+
+    /** Sets the depth range (the server, from its config); max is kept at least min. */
+    public static void setDepths(double min, double max) {
+        double lo = Double.isFinite(min) ? Math.max(0, min) : MIN_DEPTH;
+        double hi = Double.isFinite(max) ? Math.max(lo, max) : Math.max(lo, MAX_DEPTH);
+        minDepth = lo;
+        maxDepth = hi;
+    }
+
+    public static double minDepth() {
+        return minDepth;
+    }
+
+    public static double maxDepth() {
+        return maxDepth;
+    }
+
+    /**
+     * Depth over a full hollow's floor for fog of {@code density}, blocks (0 without fog). This is what the server
+     * syncs: each client column scales it down by how hollow its own ground is, as {@link #of} does for the spot.
+     */
+    public static double depthFor(double density) {
+        if (!(density > 0.01)) {
+            return 0;
+        }
+        return minDepth + (maxDepth - minDepth) * Math.min(1, density);
+    }
+
+    /** The share of a hollow's depth fog keeps over ground {@code pool} (0 open flat, 1 full hollow) hollow. */
+    public static double depthShare(double pool) {
+        return 0.3 + 0.7 * SimMath.clamp01(pool);
     }
 
     /** Visibility inside fog of {@code density}, blocks: log-spaced from thin to thick. */
@@ -143,7 +180,7 @@ public final class GroundFog {
             return NONE;
         }
         density = Math.min(1, density);
-        double depth = MIN_DEPTH + (MAX_DEPTH - MIN_DEPTH) * density * (0.3 + 0.7 * pool);
+        double depth = depthFor(density) * depthShare(pool);
         return new Fog(density, depth);
     }
 

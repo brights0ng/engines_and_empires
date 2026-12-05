@@ -26,8 +26,11 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 @EventBusSubscriber(modid = Meteodyne.MODID)
 public final class WeatherNetwork {
 
-    /** 6: the mean wind and the gusts' seed and strength (2026-12-04). 7: ground fog (fog pass 2). */
-    private static final String VERSION = "7";
+    /**
+     * 6: the mean wind and the gusts' seed and strength (2026-12-04). 7: ground fog (fog pass 2). 8: ground fog depth
+     * instead of an absolute top (2026-12-05: clients place it over their own terrain).
+     */
+    private static final String VERSION = "8";
     private static final int INTERVAL = 20;
     /** The temperature grid: points per side and blocks between them (about 200 blocks across). */
     static final int GRID = 5;
@@ -90,23 +93,21 @@ public final class WeatherNetwork {
     }
 
     /**
-     * Ground fog at (x, z) (fog pass 2): {density, top world y}. The top is the low ground around plus the fog's
-     * depth, so hills above it stand clear; {0, -inf} without fog or a simulation.
+     * Ground fog at (x, z): {density, depth over a full hollow's floor, blocks}; {0, 0} without fog or a simulation.
+     * Clients lay it over their own terrain, column by column (2026-12-05: one absolute top drowned lakes and left
+     * high valleys clear).
      */
     public static double[] groundFog(ServerLevel level, dev.brights0ng.meteodyne.sim.world.WeatherSim sim, double x,
                               double z) {
         if (sim == null || !WeatherConfig.localized()) {
-            return new double[]{0, Double.NEGATIVE_INFINITY};
+            return new double[]{0, 0};
         }
         var need = dev.brights0ng.meteodyne.sim.world.CloudWorld.need(level, x, z);
         if (need == null || !need.fog().any()) {
-            return new double[]{0, Double.NEGATIVE_INFINITY};
+            return new double[]{0, 0};
         }
-        double low = sim.field().lowGround(x, z);
-        double ground = Double.isFinite(low) ? level.getSeaLevel() + low
-                : level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                (int) Math.floor(x), (int) Math.floor(z));
-        return new double[]{need.fog().density(), ground + need.fog().depth()};
+        double density = need.fog().density();
+        return new double[]{density, dev.brights0ng.meteodyne.cloud.sim.GroundFog.depthFor(density)};
     }
 
     private WeatherNetwork() {

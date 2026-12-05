@@ -532,13 +532,16 @@ public final class WeatherCommand {
         var fog = need.fog();
         double[] synced = dev.brights0ng.meteodyne.rain.WeatherNetwork.groundFog(level, sim, x, z);
         source.sendSuccess(() -> Component.literal(fog.any()
-                ? String.format(Locale.ROOT, "Ground fog: %.0f%% thick (visibility %.0f blocks), %.0f blocks deep, "
-                        + "top at y %.0f.", 100 * fog.density(), fog.visibility(), fog.depth(), synced[1])
+                ? String.format(Locale.ROOT, "Ground fog: %.0f%% thick (visibility %.0f blocks), %.0f blocks deep "
+                        + "here, up to %.0f over a deep hollow's floor.", 100 * fog.density(), fog.visibility(),
+                        fog.depth(), synced[1])
                 : "No ground fog here."), false);
         line(source, String.format(Locale.ROOT, "Ground humidity %.0f%%, hollow %.0f blocks below the ground around, "
-                        + "low ground y %.0f. Sinking (high) %.0f%%. Frequency %.1f.", 100 * need.rh(),
+                        + "low ground y %.0f. Sinking (high) %.0f%%. Frequency %.1f, depth %.0f-%.0f.", 100 * need.rh(),
                 sim.field().hollow(x, z), level.getSeaLevel() + sim.field().lowGround(x, z), 100 * need.subsidence(),
-                dev.brights0ng.meteodyne.cloud.sim.GroundFog.frequency()));
+                dev.brights0ng.meteodyne.cloud.sim.GroundFog.frequency(),
+                dev.brights0ng.meteodyne.cloud.sim.GroundFog.minDepth(),
+                dev.brights0ng.meteodyne.cloud.sim.GroundFog.maxDepth()));
         return 1;
     }
 

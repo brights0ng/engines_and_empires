@@ -107,6 +107,8 @@ public final class CloudWorld {
         // The mountain height for lifted air (round 5), for this pass and for forecasts run off the server thread.
         CloudDiagnostics.setMountainPeakY(WeatherConfig.mountainPeakY());
         dev.brights0ng.meteodyne.cloud.sim.GroundFog.setFrequency(WeatherConfig.groundFogFrequency());
+        dev.brights0ng.meteodyne.cloud.sim.GroundFog.setDepths(WeatherConfig.groundFogMinDepth(),
+                WeatherConfig.groundFogMaxDepth());
         AtmosphereField field = sim.field();
         PressureField.Snapshot snapshot = sim.snapshot();
         CloudDiagnostics.Systems systems = CloudDiagnostics.Systems.of(sim.systems());

@@ -77,7 +77,7 @@ public final class GroundFogShells {
     });
 
     /** What a mesh was built from. */
-    private record Built(GroundFogVolume.Shape shape, int originX, int originZ, int voxel, double top, int tiers,
+    private record Built(GroundFogVolume.Shape shape, int originX, int originZ, int voxel, double depth, int tiers,
                          double noise, MeshData mesh, ByteBufferBuilder memory, int quads) {
     }
 
@@ -117,7 +117,7 @@ public final class GroundFogShells {
     public static void tick(ClientLevel level, Vec3 camera) {
         collect();
         double[] fog = FogEffects.ground();
-        if (!Level.OVERWORLD.equals(level.dimension()) || !(fog[0] > 0.01) || !Double.isFinite(fog[1])) {
+        if (!Level.OVERWORLD.equals(level.dimension()) || !(fog[0] > 0.01) || !(fog[1] > 0)) {
             return;
         }
         int voxel = FogTuning.groundVoxel;
@@ -143,12 +143,12 @@ public final class GroundFogShells {
         if (pending != null || now - lastBuildTick < MIN_REBUILD_TICKS) {
             return;
         }
-        double top = fog[1];
+        double depth = fog[1];
         int tiers = FogTuning.groundTiers;
         double noise = FogTuning.groundNoise;
         boolean due = live == null || !Double.isFinite(centreX)
                 || Math.hypot(camera.x - centreX, camera.z - centreZ) >= RECENTRE
-                || Math.abs(top - live.top()) >= voxel / 2.0 || live.voxel() != voxel || live.tiers() != tiers
+                || Math.abs(depth - live.depth()) >= voxel / 2.0 || live.voxel() != voxel || live.tiers() != tiers
                 || live.noise() != noise || groundChanged;
         if (!due) {
             return;
@@ -189,7 +189,7 @@ public final class GroundFogShells {
         lastBuildTick = now;
         centreX = camera.x;
         centreZ = camera.z;
-        pending = CompletableFuture.supplyAsync(() -> build(ground, n, originX, originZ, voxel, top, tiers, noise),
+        pending = CompletableFuture.supplyAsync(() -> build(ground, n, originX, originZ, voxel, depth, tiers, noise),
                 WORKER);
     }
 
@@ -199,11 +199,13 @@ public final class GroundFogShells {
         return Math.max(32, Math.min(FogTuning.groundRadius, view));
     }
 
-    private static Built build(double[] ground, int n, int originX, int originZ, int voxel, double top, int tiers,
+    private static Built build(double[] ground, int n, int originX, int originZ, int voxel, double depth, int tiers,
                                double noise) {
+        // Each column's top over its own terrain: the local basin floor plus the depth, by how hollow it lies.
+        double[] top = GroundFogVolume.basinTops(ground, n, voxel, depth);
         GroundFogVolume.Shape shape = GroundFogVolume.shape(ground, n, originX, originZ, voxel, top, tiers, noise);
         if (!shape.any()) {
-            return new Built(shape, originX, originZ, voxel, top, tiers, noise, null, null, 0);
+            return new Built(shape, originX, originZ, voxel, depth, tiers, noise, null, null, 0);
         }
         ByteBufferBuilder memory = new ByteBufferBuilder(1 << 20);
         BufferBuilder b = new BufferBuilder(memory, VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
@@ -211,9 +213,9 @@ public final class GroundFogShells {
         MeshData mesh = b.build();
         if (mesh == null) {
             memory.close();
-            return new Built(shape, originX, originZ, voxel, top, tiers, noise, null, null, 0);
+            return new Built(shape, originX, originZ, voxel, depth, tiers, noise, null, null, 0);
         }
-        return new Built(shape, originX, originZ, voxel, top, tiers, noise, mesh, memory, quads);
+        return new Built(shape, originX, originZ, voxel, depth, tiers, noise, mesh, memory, quads);
     }
 
     /** Uploads a finished build. */
@@ -418,8 +420,9 @@ public final class GroundFogShells {
         if (b == null) {
             return "Ground fog shells: nothing built.";
         }
-        return String.format("Ground fog shells: %d quads, %d x %d columns of %d blocks, top y %.1f, %d tiers, mode %s.",
-                b.quads(), b.shape().n(), b.shape().n(), b.voxel(), b.top(), b.tiers(), FogTuning.groundMode);
+        return String.format("Ground fog shells: %d quads, %d x %d columns of %d blocks, up to %.1f blocks over each "
+                        + "basin floor, %d tiers, mode %s.",
+                b.quads(), b.shape().n(), b.shape().n(), b.voxel(), b.depth(), b.tiers(), FogTuning.groundMode);
     }
 
     private GroundFogShells() {

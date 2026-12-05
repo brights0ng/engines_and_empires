@@ -539,6 +539,15 @@ public final class WeatherConfig {
             .defineInRange("groundFogFrequency", dev.brights0ng.meteodyne.cloud.sim.GroundFog.DEFAULT_FREQUENCY, 0.0,
                     10.0);
 
+    public static final ModConfigSpec.DoubleValue GROUND_FOG_MIN_DEPTH = BUILDER
+            .comment("How deep the thinnest ground fog is over the floor of a hollow, blocks. Fog on open flats is",
+                    "shallower and deep valleys fog deepest. Raise both depths for worlds with taller terrain.")
+            .defineInRange("groundFogMinDepth", dev.brights0ng.meteodyne.cloud.sim.GroundFog.MIN_DEPTH, 0.0, 64.0);
+
+    public static final ModConfigSpec.DoubleValue GROUND_FOG_MAX_DEPTH = BUILDER
+            .comment("How deep the thickest ground fog is over the floor of a hollow, blocks (at least the min depth).")
+            .defineInRange("groundFogMaxDepth", dev.brights0ng.meteodyne.cloud.sim.GroundFog.MAX_DEPTH, 0.0, 128.0);
+
     static {
         BUILDER.pop();
     }
@@ -791,6 +800,16 @@ public final class WeatherConfig {
     public static double groundFogFrequency() {
         return SPEC.isLoaded() ? GROUND_FOG_FREQUENCY.get()
                 : dev.brights0ng.meteodyne.cloud.sim.GroundFog.DEFAULT_FREQUENCY;
+    }
+
+    /** Ground fog depth over a hollow's floor for the thinnest fog, blocks. */
+    public static double groundFogMinDepth() {
+        return SPEC.isLoaded() ? GROUND_FOG_MIN_DEPTH.get() : dev.brights0ng.meteodyne.cloud.sim.GroundFog.MIN_DEPTH;
+    }
+
+    /** Ground fog depth over a hollow's floor for the thickest fog, blocks. */
+    public static double groundFogMaxDepth() {
+        return SPEC.isLoaded() ? GROUND_FOG_MAX_DEPTH.get() : dev.brights0ng.meteodyne.cloud.sim.GroundFog.MAX_DEPTH;
     }
 
     /** The highest y the world's mountains reach (round 5 of the 8b follow-up). */

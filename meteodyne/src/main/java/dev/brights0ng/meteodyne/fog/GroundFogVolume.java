@@ -9,8 +9,15 @@ package dev.brights0ng.meteodyne.fog;
  * A square region of voxel columns around the camera. In each column, tier {@code k} (0 = the whole fog, the last = the
  * densest core) fills the voxels from the ground up to
  * {@code ground + (top - ground) x (1 - k / tiers)}, plus a little world-anchored noise on that height. Each column's
- * tiers share their bottom and nest (a later tier never reaches above an earlier one). So valleys fill to the fog's flat
- * top, hills above it stay clear, and the fog is densest close to the ground.
+ * tiers share their bottom and nest (a later tier never reaches above an earlier one). So the fog is densest close to
+ * the ground.
+ *
+ * <h2>Tops ({@link #basinTops})</h2>
+ * Each column's top follows its own terrain (2026-12-05; one flat top over the region drowned lakes and left high
+ * valleys clear): the local basin floor (the lowest ground within {@value #BASIN_REACH} blocks, smoothed) plus the
+ * synced depth, scaled by how hollow the column lies against the ground around it. Valleys fill from their own floor
+ * at any height, slopes and ridges above the floor's fog stand clear, open flats get a thin layer. Water counts as
+ * ground (its surface).
  *
  * <h2>Mesh</h2>
  * Every tier is a closed surface: one quad per voxel face between a tier voxel and a voxel outside the tier (the
@@ -63,6 +70,16 @@ public final class GroundFogVolume {
     }
 
     /**
+     * The tiers over {@code ground} under one flat {@code top} (the tests' simple case).
+     */
+    public static Shape shape(double[] ground, int n, int originX, int originZ, int voxel, double top, int tiers,
+                              double noise) {
+        double[] tops = new double[n * n];
+        java.util.Arrays.fill(tops, top);
+        return shape(ground, n, originX, originZ, voxel, tops, tiers, noise);
+    }
+
+    /**
      * The tiers over {@code ground}.
      *
      * @param ground  the ground's height (world y of its top) per voxel column, {@code j * n + i}; NaN where unknown
@@ -72,11 +89,12 @@ public final class GroundFogVolume {
      * @param originX world x of the region's first column (a multiple of {@code voxel})
      * @param originZ world z likewise
      * @param voxel   voxel size, blocks
-     * @param top     the fog's top, world y
+     * @param top     the fog's top per column, world y ({@link #basinTops}); NaN or at or below the ground: none
      * @param tiers   how many tiers (1 or more)
-     * @param noise   the most each tier's top is moved by its noise, blocks (0 for none)
+     * @param noise   the most each tier's top is moved by its noise, blocks (0 for none); at most a third of the
+     *                column's depth, so thin fog isn't torn into holes
      */
-    public static Shape shape(double[] ground, int n, int originX, int originZ, int voxel, double top, int tiers,
+    public static Shape shape(double[] ground, int n, int originX, int originZ, int voxel, double[] top, int tiers,
                               double noise) {
         int cells = n * n;
         int[] bottom = new int[cells];
@@ -85,7 +103,8 @@ public final class GroundFogVolume {
             for (int i = 0; i < n; i++) {
                 int c = j * n + i;
                 double g = ground[c];
-                if (!Double.isFinite(g) || !(top > g)) {
+                double tc = top[c];
+                if (!Double.isFinite(g) || !(tc > g)) {
                     bottom[c] = 0;
                     for (int k = 0; k < tiers; k++) {
                         tops[k][c] = 0;
@@ -97,10 +116,11 @@ public final class GroundFogVolume {
                 int wx = Math.floorDiv(originX, voxel) + i;
                 int wz = Math.floorDiv(originZ, voxel) + j;
                 int above = Integer.MAX_VALUE;
+                double jitter = Math.min(noise, (tc - g) / 3);
                 for (int k = 0; k < tiers; k++) {
-                    double h = g + (top - g) * (1 - (double) k / tiers);
-                    if (noise > 0) {
-                        h += noise * (2 * valueNoise(wx, wz, k) - 1);
+                    double h = g + (tc - g) * (1 - (double) k / tiers);
+                    if (jitter > 0) {
+                        h += jitter * (2 * valueNoise(wx, wz, k) - 1);
                     }
                     int t = (int) Math.round(h / voxel);
                     t = Math.min(t, above);
@@ -110,6 +130,102 @@ public final class GroundFogVolume {
             }
         }
         return new Shape(n, voxel, bottom, tops);
+    }
+
+    /** How far around a column its basin floor is looked for, blocks. */
+    public static final double BASIN_REACH = 48;
+    /** Blocks below the mean ground around at which a column counts as a full hollow (fog at its full depth). */
+    public static final double BASIN_HOLLOW = 16;
+
+    /**
+     * Each column's fog top over its own terrain: {@code floor + depth x share(pool)}, where floor is the lowest ground
+     * within {@link #BASIN_REACH} (box-smoothed over half that) and pool how far the column lies below the mean ground
+     * within the same reach, over {@link #BASIN_HOLLOW} (smoothed likewise). NaN ground is skipped; a column with no
+     * known ground around gets NaN.
+     *
+     * @param ground per voxel column ground height, {@code j * n + i}, NaN where unknown
+     * @param depth  the synced depth over a full hollow's floor, blocks
+     */
+    public static double[] basinTops(double[] ground, int n, int voxel, double depth) {
+        int r = Math.max(1, (int) Math.round(BASIN_REACH / voxel));
+        int half = Math.max(1, r / 2);
+        double[] floor = blur(minFilter(ground, n, r), n, half);
+        double[] mean = blur(ground, n, r);
+        double[] pool = new double[n * n];
+        for (int c = 0; c < pool.length; c++) {
+            double h = (mean[c] - ground[c]) / BASIN_HOLLOW;
+            pool[c] = Double.isFinite(h) ? smooth(Math.max(0, Math.min(1, h))) : Double.NaN;
+        }
+        pool = blur(pool, n, half);
+        double[] top = new double[n * n];
+        for (int c = 0; c < top.length; c++) {
+            double p = Double.isFinite(pool[c]) ? pool[c] : 0;
+            top[c] = floor[c] + depth * dev.brights0ng.meteodyne.cloud.sim.GroundFog.depthShare(p);
+        }
+        return top;
+    }
+
+    /** The lowest finite value within {@code r} columns (a square window), separably; NaN if none. */
+    static double[] minFilter(double[] a, int n, int r) {
+        double[] rows = new double[n * n];
+        double[] out = new double[n * n];
+        for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+                double m = Double.NaN;
+                for (int d = Math.max(0, i - r); d <= Math.min(n - 1, i + r); d++) {
+                    double v = a[j * n + d];
+                    if (Double.isFinite(v) && !(v >= m)) {
+                        m = v;
+                    }
+                }
+                rows[j * n + i] = m;
+            }
+        }
+        for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+                double m = Double.NaN;
+                for (int d = Math.max(0, j - r); d <= Math.min(n - 1, j + r); d++) {
+                    double v = rows[d * n + i];
+                    if (Double.isFinite(v) && !(v >= m)) {
+                        m = v;
+                    }
+                }
+                out[j * n + i] = m;
+            }
+        }
+        return out;
+    }
+
+    /** The mean of the finite values within {@code r} columns (a square window), separably; NaN if none. */
+    static double[] blur(double[] a, int n, int r) {
+        double[] sum = new double[n * n];
+        double[] cnt = new double[n * n];
+        for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+                double s = 0, k = 0;
+                for (int d = Math.max(0, i - r); d <= Math.min(n - 1, i + r); d++) {
+                    double v = a[j * n + d];
+                    if (Double.isFinite(v)) {
+                        s += v;
+                        k++;
+                    }
+                }
+                sum[j * n + i] = s;
+                cnt[j * n + i] = k;
+            }
+        }
+        double[] out = new double[n * n];
+        for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+                double s = 0, k = 0;
+                for (int d = Math.max(0, j - r); d <= Math.min(n - 1, j + r); d++) {
+                    s += sum[d * n + i];
+                    k += cnt[d * n + i];
+                }
+                out[j * n + i] = k > 0 ? s / k : Double.NaN;
+            }
+        }
+        return out;
     }
 
     /** Meshes every tier of {@code s} into {@code sink}; returns the number of quads. */

@@ -247,4 +247,78 @@ class GroundFogVolumeTest {
         assertFalse(s.any());
         assertEquals(0, GroundFogVolume.mesh(s, (x, y, z, t) -> { }));
     }
+
+    /**
+     * A strip of terrain along x (the same along z), 96 columns of 4 blocks: a high valley (floor y 120) at x 32, a
+     * ridge (y 150) over x 64-112, a lake basin (water y 62) at x 144, then an open plain (y 70) from x 176.
+     */
+    static double basinGround(double x) {
+        if (x < 64) {
+            return 120 + 0.8 * Math.abs(x - 32);
+        }
+        if (x < 112) {
+            return 150;
+        }
+        if (x < 176) {
+            return 62 + 1.2 * Math.max(0, Math.abs(x - 144) - 12);
+        }
+        return 70;
+    }
+
+    static final int BN = 96;
+
+    static double[] basinStrip() {
+        double[] g = new double[BN * BN];
+        for (int j = 0; j < BN; j++) {
+            for (int i = 0; i < BN; i++) {
+                g[j * BN + i] = basinGround((i + 0.5) * VOXEL);
+            }
+        }
+        return g;
+    }
+
+    static int col(double x) {
+        return (BN / 2) * BN + (int) (x / VOXEL);
+    }
+
+    /** Bright 2026-12-05: fog follows each basin's own floor, so lakes don't drown and high valleys fog too. */
+    @Test
+    void basinTopsFollowTheTerrain() {
+        double[] g = basinStrip();
+        double depth = 16;
+        double[] top = GroundFogVolume.basinTops(g, BN, VOXEL, depth);
+        GroundFogVolume.Shape s = GroundFogVolume.shape(g, BN, 0, 0, VOXEL, top, 3, 0);
+        int valley = col(32), ridge = col(88), lake = col(144), plain = col(320);
+        System.out.printf("basin tops: valley %.1f over %.1f, ridge %.1f over %.1f, lake %.1f over %.1f, "
+                        + "plain %.1f over %.1f%n", top[valley], g[valley], top[ridge], g[ridge], top[lake], g[lake],
+                top[plain], g[plain]);
+        // The high valley fogs from its own floor.
+        assertTrue(top[valley] - g[valley] >= 6, "high valley fog depth " + (top[valley] - g[valley]));
+        assertTrue(s.tops()[0][valley] > s.bottom()[valley], "high valley has fog voxels");
+        // The lake fogs over its water, but stays shallow: no flat level drowning it.
+        assertTrue(top[lake] - g[lake] >= 6, "lake fog depth " + (top[lake] - g[lake]));
+        assertTrue(top[lake] <= g[lake] + depth + 1, "lake fog no deeper than the depth: " + top[lake]);
+        // The ridge between them stands clear.
+        assertFalse(s.tops()[0][ridge] > s.bottom()[ridge], "ridge clear, top " + top[ridge]);
+        // The open plain gets thin fog, thinner than the hollows'.
+        double flat = top[plain] - g[plain];
+        assertTrue(flat > 0.2 * depth && flat < 0.45 * depth, "plain fog depth " + flat);
+        assertTrue(flat < top[lake] - g[lake] && flat < top[valley] - g[valley]);
+    }
+
+    @Test
+    void basinTopsSkipUnknownGround() {
+        double[] g = basinStrip();
+        for (int j = 0; j < BN; j++) {
+            for (int i = 0; i < 10; i++) {
+                g[j * BN + i] = Double.NaN;
+            }
+        }
+        double[] top = GroundFogVolume.basinTops(g, BN, VOXEL, 16);
+        assertTrue(Double.isFinite(top[col(32)]), "a column next to unknown ground still gets a top");
+        double[] none = new double[16];
+        java.util.Arrays.fill(none, Double.NaN);
+        double[] t = GroundFogVolume.basinTops(none, 4, VOXEL, 16);
+        assertFalse(GroundFogVolume.shape(none, 4, 0, 0, VOXEL, t, 3, 2).any(), "no ground, no fog");
+    }
 }

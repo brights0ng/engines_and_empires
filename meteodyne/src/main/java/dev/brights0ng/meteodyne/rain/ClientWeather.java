@@ -28,7 +28,7 @@ public final class ClientWeather {
                         double driftZ, int seaLevel, double coolingScale, double maxCooling, int originX, int originZ,
                         int spacing, int size, float[] temperatures, float[] humidities, double noseMelt,
                         double noseCold, int forced, double meanX, double meanZ, long gustSeed,
-                        double gustIntensity, double fogDensity, double fogTop) {
+                        double gustIntensity, double fogDensity, double fogDepth) {
 
         /** Without ground fog. */
         public State(boolean localized, double surfaceX, double surfaceZ, double aloftX, double aloftZ,
@@ -194,12 +194,12 @@ public final class ClientWeather {
     }
 
     /**
-     * Ground fog around the player as the server last sent it (fog pass 2): {density 0-1, top world y}; no fog before
-     * the first sync.
+     * Ground fog around the player as the server last sent it: {density 0-1, depth over a full hollow's floor in
+     * blocks}; no fog before the first sync.
      */
     public static double[] groundFog() {
         State p = last;
-        return p == null ? new double[]{0, Double.NEGATIVE_INFINITY} : new double[]{p.fogDensity(), p.fogTop()};
+        return p == null ? new double[]{0, 0} : new double[]{p.fogDensity(), p.fogDepth()};
     }
 
     private ClientWeather() {

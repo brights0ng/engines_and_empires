@@ -64,9 +64,9 @@ public final class FogEffects {
     private static double exposure;
     /** The base of the cloud over the camera (the top of the rain band), eased. */
     private static double base = CloudScale.MIN_BASE_Y;
-    /** Ground fog (fog pass 2, from the server): density 0-1 and top world y, eased. */
+    /** Ground fog (from the server): density 0-1 and depth over a full hollow's floor in blocks, eased. */
     private static double groundDensity;
-    private static double groundTop = Double.NEGATIVE_INFINITY;
+    private static double groundDepth;
     /** Seconds over which ground fog eases toward each sync. */
     static final double GROUND_EASE_SECONDS = 15;
 
@@ -113,15 +113,15 @@ public final class FogEffects {
 
     /** Ground fog's extinction (the thin layer under its top), per block; 0 without it. */
     public static double groundExtinction() {
-        if (!FogTuning.enabled || !(groundDensity > 0.01) || !Double.isFinite(groundTop)) {
+        if (!FogTuning.enabled || !(groundDensity > 0.01) || !(groundDepth > 0)) {
             return 0;
         }
         return FogModel.extinctionFor(dev.brights0ng.meteodyne.cloud.sim.GroundFog.visibility(groundDensity));
     }
 
-    /** Ground fog now: {density 0-1, top world y}. */
+    /** Ground fog now: {density 0-1, depth over a full hollow's floor, blocks}. */
     public static double[] ground() {
-        return new double[]{groundDensity, groundTop};
+        return new double[]{groundDensity, groundDepth};
     }
 
     /**
@@ -256,17 +256,17 @@ public final class FogEffects {
         exposure += (open - exposure) * a;
         snow += ((snowing ? 1 : 0) - snow) * a;
         base += (baseTarget - base) * a;
-        // Ground fog from the server's sync, eased (its top jumps when the low ground under the player changes).
+        // Ground fog from the server's sync, eased. The depth holds while fog fades, so it thins rather than sinks.
         double[] g = dev.brights0ng.meteodyne.rain.ClientWeather.groundFog();
         double ga = 1 - Math.exp(-1 / (GROUND_EASE_SECONDS * 20));
-        if (g[0] > 0.01 && Double.isFinite(g[1])) {
-            groundTop = Double.isFinite(groundTop) ? groundTop + (g[1] - groundTop) * ga : g[1];
+        if (g[0] > 0.01 && g[1] > 0) {
+            groundDepth = groundDepth > 0 ? groundDepth + (g[1] - groundDepth) * ga : g[1];
         }
         groundDensity += (Math.max(0, g[0]) - groundDensity) * ga;
         // Snap to none only once the fog is going (a first step toward fog is itself below this).
         if (!(g[0] > 0.01) && groundDensity < 0.005) {
             groundDensity = 0;
-            groundTop = Double.NEGATIVE_INFINITY;
+            groundDepth = 0;
         }
     }
 
@@ -289,7 +289,7 @@ public final class FogEffects {
         snow = 0;
         base = CloudScale.MIN_BASE_Y;
         groundDensity = 0;
-        groundTop = Double.NEGATIVE_INFINITY;
+        groundDepth = 0;
         inside = null;
         frameTick = Long.MIN_VALUE;
     }
